@@ -16,6 +16,8 @@
 세션 쿠키 인증 사용. credentials: "include"
 오류 응답 모양 { "error": { "code", "message" } }
 message는 사용자에게 보여도 되는 문장이고, 프론트는 code로 분기
+요청 본문은 감싸지 않고 평평하게 보내고, 응답은 키로 감싼다. (예: 요청 { "appId": ... }, 응답 { "app": {...} })
+요청 본문이 올바른 JSON이 아니면 400 VALIDATION_ERROR
 ```
 
 
@@ -32,7 +34,7 @@ message는 사용자에게 보여도 되는 문장이고, 프론트는 code로 �
 | 5 | `POST /api/auth/logout` | 로그아웃 | logOut |
 | 6 | `POST /api/purchases` | 앱 구매 | purchaseApp |
 | 7 | `POST /api/apps` | 앱 등록 | createApp |
-| 8 | `GET /api/apps` | 앱 목록 조회 (url 포함, + `sellerName`, `purchaseCount`, `description`·`tool` 제외) | fetchApps (main), sellingHTML (mypage) |
+| 8 | `GET /api/apps` | 앱 목록 조회 (url 포함, + `sellerName`, `purchaseCount`, `description`·`tool` 제외) | fetchApps (main, mypage) |
 | 9 | `GET /api/me/purchases` | 내 구매 기록 조회 (`app`, `price`, `createdAt`) | purchasedHTML |
 
 ---
@@ -85,11 +87,11 @@ hasPurchased: 로그인된 사용자가 앱 구매내역이 있는 경우 true, 
 
 3. POST /api/auth/signup
 
--입력한 정보를 바탕으로 회원가입하고 로그인한다. 성공 시 세션을 만들고 세션 쿠키를 발급한다.
+-입력한 정보를 바탕으로 회원가입하고 로그인한다. 성공 시 세션을 만들고 세션 쿠키를 발급한다. 회원가입 시 1000P(STARTING_POINTS)를 지급한다.
 -아니오
 -{ "name": "홍길동", "email": "example@example.com", "password": "1234" }
-name: 문자열 1자 이상, 필수
-email: 이메일 형식, 필수(서버에서 소문자로 저장)
+name: 문자열(앞 뒤 공백 제거 후 1자 이상), 필수
+email: 이메일 형식, 필수(서버에서 trim 후 소문자로 저장)
 password: 문자열 4자 이상, 필수
 -201 Created 본문 없음
 -400 VALIDATION_ERROR: name, email, password가 형식에 맞지 않은 경우
@@ -100,7 +102,7 @@ password: 문자열 4자 이상, 필수
 -입력한 정보를 바탕으로 로그인한다. 성공 시 세션을 만들고 세션 쿠키를 발급한다.
 -아니오
 -{ "email": "example@example.com", "password": "1234" }
-email: 이메일 형식, 필수
+email: 이메일 형식, 필수(trim, 소문자로 바꾼 뒤 비교)
 password: 문자열 1자 이상, 필수
 -204 No Content
 -401 INVALID_CREDENTIALS: 이메일이나 비밀번호가 맞지 않는 경우 (message: "이메일 또는 비밀번호가 맞지 않아요.") (두 경우 구분하지 않음)
@@ -142,14 +144,14 @@ appId: 문자열, 필수
   "screenshot": "https://...",
   "tool": "Cursor"
 }
-name: 문자열, 필수
-tagline: 문자열, 필수
-description: 문자열, 필수
+name: 문자열(앞 뒤 공백 지운 뒤 1자 이상), 필수
+tagline: 문자열(앞 뒤 공백 지운 뒤 1자 이상), 필수
+description: 문자열(앞 뒤 공백 지운 뒤 1자 이상), 필수
 category: "생산성", "유틸리티", "게임", "교육", "AI", "기타" 중 하나, 필수
-price: 정수 0-100,000, 필수
+price: 0이상 100,000이하의 정수, 필수
 url: "http://" 또는 "https://"로 시작하는 문자열, 필수
-screenshot: 빈 문자열 또는 "http://" 또는 "https://"로 시작하는 문자열
-tool: 문자열, 선택
+screenshot: 빈 문자열(스크린 샷이 없는 경우) 또는 "http://" 또는 "https://"로 시작하는 문자열, 필수
+tool: 문자열(없는 경우 빈 문자열), 필수
 -201 Created
 { "app": { "id": "a-mi3k9x2ab7f" } }
 -401 UNAUTHENTICATED: 세션 쿠키가 없거나, 세션이 없거나 만료된 경우
