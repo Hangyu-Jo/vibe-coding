@@ -44,7 +44,7 @@
 
 **조회**
 
-- **fectchApps()** -새로 추가 `[async]` `[await fetch]`
+- **fetchApps()** — 새로 추가 `[async]` `[await fetch]`
   - 앱 목록을 요청한다. → `GET /api/apps` (main.js와 mypage.js가 함께 이용)
   - 응답의 앱마다 `sellerName`, `purchaseCount` 필드를 추가로 받는다. `description`, `tool`은 제외.
 
@@ -265,7 +265,7 @@
 | 5 | `POST /api/auth/logout` | 로그아웃 | logOut |
 | 6 | `POST /api/purchases` | 앱 구매 | purchaseApp |
 | 7 | `POST /api/apps` | 앱 등록 | createApp |
-| 8 | `GET /api/apps` | 앱 목록 조회 (url 포함, + `sellerName`, `purchaseCount`, `description`·`tool` 제외) | fetchApps (main), sellingHTML (mypage) |
+| 8 | `GET /api/apps` | 앱 목록 조회 (url 포함, + `sellerName`, `purchaseCount`, `description`·`tool` 제외) | fetchApps (main, mypage) |
 | 9 | `GET /api/me/purchases` | 내 구매 기록 조회 (`app`, `price`, `createdAt`) | purchasedHTML |
 
 필드별 응답 내용과 오류 처리 방침은 명세를 쓸 때 정한다.
@@ -277,7 +277,7 @@
 - **직접 서버에 요청하는 함수**: 안에 `await fetch`가 있으므로 `async`
   - getApp, getCurrentUser, signUp, logIn, logOut, purchaseApp, createApp, fetchApps, purchasedHTML
 - **요청하는 함수를 부르는 함수와 콜백**: 안에 `await`가 있으므로 `async`
-  - 함수: requireLogin, renderHeader, render (detail), renderList (mypage),  sellingHTML (mypage)
+  - 함수: requireLogin, renderHeader, render (detail), renderList (mypage), sellingHTML (mypage)
   - 콜백: 로그아웃 click, DOMContentLoaded, 구매 click, 등록 submit, 로그인 submit, 회원가입 submit, 마이페이지 탭 click
   - 각 파일의 본문: `async function init()`으로 감싼다. (일반 script에서는 맨 바깥에 `await`를 쓸 수 없다)
 - **async가 되면 안 되는 곳**: `sort`, `map`, `filter`의 콜백. 이 메서드들은 콜백이 반환한 값을 바로 쓰는데, async 콜백은 Promise를 반환한다.

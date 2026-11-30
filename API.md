@@ -34,7 +34,7 @@ message는 사용자에게 보여도 되는 문장이고, 프론트는 code로 �
 | 5 | `POST /api/auth/logout` | 로그아웃 | logOut |
 | 6 | `POST /api/purchases` | 앱 구매 | purchaseApp |
 | 7 | `POST /api/apps` | 앱 등록 | createApp |
-| 8 | `GET /api/apps` | 앱 목록 조회 (url 포함, + `sellerName`, `purchaseCount`, `description`·`tool` 제외) | fetchApps (main), sellingHTML (mypage) |
+| 8 | `GET /api/apps` | 앱 목록 조회 (url 포함, + `sellerName`, `purchaseCount`, `description`·`tool` 제외) | fetchApps (main, mypage) |
 | 9 | `GET /api/me/purchases` | 내 구매 기록 조회 (`app`, `price`, `createdAt`) | purchasedHTML |
 
 ---
@@ -150,8 +150,8 @@ description: 문자열(앞 뒤 공백 지운 뒤 1자 이상), 필수
 category: "생산성", "유틸리티", "게임", "교육", "AI", "기타" 중 하나, 필수
 price: 0이상 100,000이하의 정수, 필수
 url: "http://" 또는 "https://"로 시작하는 문자열, 필수
-screenshot: "http://" 또는 "https://"로 시작하는 문자열, 선택(없을 경우 빈 문자열)
-tool: 문자열, 선택(없을 경우 빈 문자열)
+screenshot: 빈 문자열(스크린 샷이 없는 경우) 또는 "http://" 또는 "https://"로 시작하는 문자열, 필수
+tool: 문자열(없는 경우 빈 문자열), 필수
 -201 Created
 { "app": { "id": "a-mi3k9x2ab7f" } }
 -401 UNAUTHENTICATED: 세션 쿠키가 없거나, 세션이 없거나 만료된 경우
