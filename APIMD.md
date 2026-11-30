@@ -44,6 +44,11 @@
 
 **조회**
 
+- **fectchApps()** -새로 추가 `[async]` `[await fetch]`
+  - 앱 목록을 요청한다. → `GET /api/apps` (main.js와 mypage.js가 함께 이용)
+  - 응답의 앱마다 `sellerName`, `purchaseCount` 필드를 추가로 받는다. `description`, `tool`은 제외.
+
+
 - **getUser(id)** — 삭제
   - 이유: 아무 사용자 정보나 꺼내 주는 기능은 보안상 서버가 제공하면 안 된다. 사용처마다 따로 요청하면 요청 수도 많아진다(N+1).
   - 사용처와 해결책
@@ -99,7 +104,7 @@
   - 서버가 한 번에 처리: 구매 기록 등록 + 구매자 포인트 차감 + 판매자 포인트 증가.
 
 - **createApp(fields)** — 수정 `[async]` `[await fetch]` res.ok가 false일 때 null을 반환하도록 수정.(sell.js도 이에 맞춰 수정)
-  - 로그인한 사용자가 앱 정보를 보내 등록한다. → `POST /api/apps`
+  - 로그인한 사용자가 앱 정보를 보내 등록한다. → `POST /api/apps` (앱 정보를 보내기 전에 문자열 필드는 trim, price는 Number(fields.price)로 바꾸어 보내는 현재 형식 유지)
   - 판매자(`sellerId`)는 프론트가 보내지 않고 서버가 세션으로 정한다.
 
 **헤더**
@@ -137,9 +142,6 @@
 ### FILE-2. main.js
 
 - **맨 위 변수** — 추가: `let allApps = [];` (서버에서 받은 앱 목록을 담는다)
-- **fetchApps()** — 새로 추가 `[async]` `[await fetch]`
-  - 앱 목록을 요청한다. → `GET /api/apps`
-  - 응답의 앱마다 `sellerName`, `purchaseCount` 필드를 추가로 받는다. `description`, `tool`은 제외.
 - **renderChips()** — 유지
 - **getVisibleApps()** — 수정
   - `db.apps` 대신 `allApps`를 거른다.
@@ -147,7 +149,7 @@
   - 검색은 `name`, `tagline`만 찾으므로 목록에 `description`이 없어도 된다.
 - **renderApps()** — 유지
 - 검색 `input` 콜백, 정렬 `change` 콜백, 카테고리 칩 `click` 콜백 — 유지 (동기 함수 `renderApps`만 부른다)
-- **본문** — `async function init()`으로 감싼다
+- **본문** — `async function init()`으로 감싼다 `[await fetchApps]`
   - `allApps = await fetchApps();` → `renderChips();` → `renderApps();`
 
 ---
@@ -195,8 +197,8 @@
     - 아래 목록 `click` 콜백에서 `getApp`을 다시 부르지 않아도 된다.
     - `esc`를 빼면 안 된다. `isSafeUrl`은 앞부분만 확인하므로, url에 `"`가 있으면 속성이 깨진다.
 
-- **sellingHTML()** — 수정 `[async]` `[await fetch]`
-  - 앱 목록을 요청한다. → `GET /api/apps`
+- **sellingHTML()** — 수정 `[async]` `[await fetchApps]`
+  - `fetchApps()` 사용
   - `app.sellerId === me.id`인 앱만 거른다. (`createdAt` 최신순 정렬은 유지)
   - `sales.length` 대신 `app.purchaseCount`
   - `earned` 대신 `app.purchaseCount * app.price`
@@ -273,9 +275,9 @@
 ## 4. async 규칙
 
 - **직접 서버에 요청하는 함수**: 안에 `await fetch`가 있으므로 `async`
-  - getApp, getCurrentUser, signUp, logIn, logOut, purchaseApp, createApp, fetchApps, purchasedHTML, sellingHTML
+  - getApp, getCurrentUser, signUp, logIn, logOut, purchaseApp, createApp, fetchApps, purchasedHTML
 - **요청하는 함수를 부르는 함수와 콜백**: 안에 `await`가 있으므로 `async`
-  - 함수: requireLogin, renderHeader, render (detail), renderList (mypage)
+  - 함수: requireLogin, renderHeader, render (detail), renderList (mypage),  sellingHTML (mypage)
   - 콜백: 로그아웃 click, DOMContentLoaded, 구매 click, 등록 submit, 로그인 submit, 회원가입 submit, 마이페이지 탭 click
   - 각 파일의 본문: `async function init()`으로 감싼다. (일반 script에서는 맨 바깥에 `await`를 쓸 수 없다)
 - **async가 되면 안 되는 곳**: `sort`, `map`, `filter`의 콜백. 이 메서드들은 콜백이 반환한 값을 바로 쓰는데, async 콜백은 Promise를 반환한다.
