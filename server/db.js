@@ -70,6 +70,9 @@ const purchases = [
   { id: "p-3", buyerId: "u-minji", appId: "a-timer", price: 300, createdAt: "2026-11-15T10:00:00.000Z" },
 ];
 
-module.exports = { STARTING_POINTS, CATEGORIES, users, apps, purchases };
+//키: sid, 값: { userId, expiresAt }
+const sessions = new Map();
+
+module.exports = { STARTING_POINTS, CATEGORIES, users, apps, purchases, sessions };
 
 

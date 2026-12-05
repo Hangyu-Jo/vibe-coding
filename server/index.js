@@ -3,6 +3,8 @@ const express = require("express");
 const app = express();
 
 const db = require("./db");
+const crypto = require("crypto");
+const cookieParser = require("cookie-parser");
 
 //오류처리 미들웨어를 위한 클래스 만들기
 class ApiError extends Error {
@@ -15,6 +17,12 @@ class ApiError extends Error {
 
 //요청본문 읽어오기
 app.use(express.json());
+
+//요청헤더에서 쿠키 읽어오기
+app.use(cookieParser());
+
+//sid 확인해서 req.user에 담기
+app.use(loadUser);
 
 //API.md 8번
 app.get("/api/apps", (req, res) => {
@@ -33,6 +41,77 @@ app.get("/api/apps/:id", (req, res) => {
     const newApp = addAttribute(foundApp);
     newApp.hasPurchased = false; //TODO: 세션 만든 뒤 구매여부 반영
     return res.json({ "app": newApp });
+});
+
+//API.md 3번
+app.post("/api/auth/signup", (req, res) => {
+    const body = req.body ?? {}; //요청 본문이 비어있거나 헤드에 Content-Type 선언이 없으면 req.body가 undefined
+    const { name, email, password } = body; //속성을 못 읽으면 undefined(null 이나 undefined의 속성을 읽는 경우 오류 발생), 구조분해 할당 시 속성이름:새변수이름 형태로 작성(새이름의 변수에 속성이름의 값 할당)
+
+    //문자열이 아니거나 이메일 형식에 맞지 않는 경우
+    if(!isString(email) || !isEmail(email)) throw new ApiError(400, "VALIDATION_ERROR", "입력이 형식에 맞지 않아요.");
+    //공백제거, 소문자로
+    const cleanEmail = email.trim().toLowerCase();
+
+    //문자열이 아니거나 빈 문자열인 경우
+    if(!isString(name) || name.trim().length < 1) throw new ApiError(400, "VALIDATION_ERROR", "입력이 형식에 맞지 않아요.");
+    //공백제거
+    const cleanName = name.trim();
+
+    //문자열이 아니거나 3글자 이하인 문자열인 경우
+    if(!isString(password) || password.length < 4) throw new ApiError(400, "VALIDATION_ERROR", "입력이 형식에 맞지 않아요.");
+
+    //가입여부 검사(형식검사 후 중복검사)
+    if(db.users.some((u) => u.email === cleanEmail)) throw new ApiError(409, "EMAIL_TAKEN", "이미 가입된 이메일이에요.");
+
+    //유저 생성
+    const user = { id: makeId("u"), name: cleanName, email: cleanEmail, password: password, points: db.STARTING_POINTS };
+    //db에 유저 추가
+    db.users.push(user);
+
+    //세션 만들고 쿠키 헤더에 세팅
+    CreateSession(res, user.id);
+
+    //응답 전송
+    return res.status(201).end();
+});
+
+//API.md 4번
+app.post("/api/auth/login", (req, res) => {
+    const body = req.body ?? {}; //요청 본문이 비어있거나 헤드에 Content-Type 선언이 없으면 req.body가 undefined
+    const { email, password } = body; //속성을 못 읽으면 undefined(null 이나 undefined의 속성을 읽는 경우 오류 발생), 구조분해 할당 시 속성이름:새변수이름 형태로 작성(새이름의 변수에 속성이름의 값 할당)
+
+    //문자열이 아니거나 이메일 형식에 맞지 않는 경우
+    if(!isString(email) || !isEmail(email)) throw new ApiError(400, "VALIDATION_ERROR", "입력이 형식에 맞지 않아요.");
+    //공백제거, 소문자로
+    const cleanEmail = email.trim().toLowerCase();
+
+    //문자열이 아니거나 빈 문자열인 경우
+    if(!isString(password) || password.length < 1) throw new ApiError(400, "VALIDATION_ERROR", "입력이 형식에 맞지 않아요.");
+
+    //유저 찾기
+    const user = db.users.find((user) => user.email === cleanEmail && user.password === password && user.password !== null);
+
+    //찾지 못한 경우
+    if(!user) throw new ApiError(401, "INVALID_CREDENTIALS", "이메일 또는 비밀번호가 맞지 않아요.");
+
+    //세션 만들고 쿠키 헤더에 세팅
+    CreateSession(res, user.id);
+
+    //응답 전송
+    return res.status(204).end();
+});
+
+//API.md 5번
+app.post("/api/auth/logout", (req, res) => {
+    db.sessions.delete(req.cookies.sid);
+    res.clearCookie("sid", { httpOnly: true, sameSite: "lax", path: "/" });
+    return res.status(204).end();
+});
+
+//API.md 2번
+app.get("/api/me", requireLogin, (req, res) => {
+    return res.json({ "user": { "id": req.user.id, "name": req.user.name, "email": req.user.email, "points": req.user.points } });
 });
 
 //없는 경로 처리
@@ -54,12 +133,70 @@ app.use((err, req, res, next) => {
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`http://localhost:${PORT}`));
 
-///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-//API 1, 8 공통함수 --- 앱 객체를 매개변수로 받아 sellerName, purchaseCount필드가 추가된 새로운 앱 반환(앱 객체에 직접 속성을 추가하지 않는 것에 유의)
+
+
+
+
+
+
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+//API.md 1, 8 공통함수 --- 앱 객체를 매개변수로 받아 sellerName, purchaseCount필드가 추가된 새로운 앱 반환(앱 객체에 직접 속성을 추가하지 않는 것에 유의)
 function addAttribute(app) {
     const newApp = {...app};
     newApp.sellerName = db.users.find((user) => user.id === app.sellerId)?.name ?? "알 수 없음";
     newApp.purchaseCount = db.purchases.filter((purchase) => purchase.appId === app.id).length;
     return newApp;
 }
+
+//로그인이 필요한 api에 적용하는 미들웨어
+function requireLogin(req, res, next) {
+    if(req.user === null) throw new ApiError(401, "UNAUTHENTICATED", "로그인이 필요해요.");
+    return next();
+}
+
+//세션을 확인해서 사용자를 req.user에 넣어주는 미들웨어(세션이 없거나 만료된 경우 null)
+function loadUser(req, res, next) {
+    const session = db.sessions.get(req.cookies.sid);
+
+    //세션이 없는 경우
+    if(!session) req.user = null;
+    //세션이 만료된 경우(세션이 만료되었는지에 대한 검사는 서버에서 책임져야함 --- 브라우저가 쿠키를 지우는 것은 서버가 담보하지 못함)
+    else if(session.expiresAt < Date.now()) {
+        db.sessions.delete(req.cookies.sid);
+        req.user = null;
+    }
+    else req.user = db.users.find((user) => user.id === session.userId) ?? null;
+
+    //다음 layer로 이동
+    return next();
+}
+
+//API.md 3, 4 공통함수 --- session을 만들고 Map에 넣은 뒤 쿠키를 헤더에 세팅하는 함수
+function CreateSession(res, userId) {
+    //session id 생성
+    const sid = crypto.randomBytes(32).toString("base64url");
+    //Map에 넣기
+    db.sessions.set(sid, { userId: userId, expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000 });
+    //쿠키 세팅
+    return res.cookie("sid", sid, { httpOnly: true, sameSite: "lax", maxAge: 7 * 24 * 60 * 60 * 1000, path: "/" });
+}
+
+//문자열인지 확인하고 true/false를 반환하는 도우미 함수
+function isString(string) {
+    return typeof string === "string";
+}
+
+//이메일 형식 검사
+function isEmail(email) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+}
+
+//Id 생성함수
+function makeId(prefix) {
+    return prefix + "-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+
