@@ -190,9 +190,9 @@
 
 - **purchasedHTML()** — 수정 `[async]` `[await fetch]`
   - 로그인한 사용자의 구매 기록을 요청한다. → `GET /api/me/purchases`
-  - 구매 기록마다 `app`, `price`, `createdAt` 필드를 받는다.
+  - 구매 기록마다 `app`, `price`, `createdAt` 필드를 받는다.(구매했던 app이 삭제된 경우 app필드는 null.)
     - `appId`만 받으면 앱 카드를 그리려고 앱을 다시 조회해야 하므로 `app`을 통째로 받는다.
-    - `map` 안에서 `getApp(p.appId)` 대신 `p.app` 사용
+    - `map` 안에서 `getApp(p.appId)` 대신 `p.app` 사용.(p.app이 null인 경우는 건너뛴다. --- if (!app) return ""; 유지)
   - 주소 복사 버튼: `data-copy="${esc(app.id)}"` → `data-copy="${esc(app.url)}"`
     - 아래 목록 `click` 콜백에서 `getApp`을 다시 부르지 않아도 된다.
     - `esc`를 빼면 안 된다. `isSafeUrl`은 앞부분만 확인하므로, url에 `"`가 있으면 속성이 깨진다.

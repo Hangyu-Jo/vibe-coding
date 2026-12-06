@@ -39,7 +39,13 @@ app.get("/api/apps/:id", (req, res) => {
     const foundApp = db.apps.find((origApp) => origApp.id === req.params.id );
     if(!foundApp) throw new ApiError(404, "APP_NOT_FOUND", "앱을 찾을 수 없어요.");
     const newApp = addAttribute(foundApp);
-    newApp.hasPurchased = false; //TODO: 세션 만든 뒤 구매여부 반영
+
+    //로그인된 사용자가 아닌 경우
+    if(!req.user) newApp.hasPurchased = false;
+
+    //로그인된 사용자인 경우
+    else newApp.hasPurchased = hasPurchased(req.user.id, newApp.id);
+
     return res.json({ "app": newApp });
 });
 
@@ -113,6 +119,55 @@ app.post("/api/auth/logout", (req, res) => {
 app.get("/api/me", requireLogin, (req, res) => {
     return res.json({ "user": { "id": req.user.id, "name": req.user.name, "email": req.user.email, "points": req.user.points } });
 });
+
+//API.md 9번
+app.get("/api/me/purchases", requireLogin, (req, res) => {
+    const purchases = db.purchases.filter((purchase) => purchase.buyerId === req.user.id)
+                                  .map((myPurchase) => {
+                                    const appFound = db.apps.find((app) => app.id === myPurchase.appId);
+                                    //app을 찾지 못한 경우 응답에 null을 전송
+                                    const compactApp = appFound ? { "id": appFound.id, "name": appFound.name, "category": appFound.category, "url": appFound.url, "screenshot": appFound.screenshot } : null;
+                                    return { "app": compactApp, "price": myPurchase.price, "createdAt": myPurchase.createdAt };
+                                   });
+    return res.json({ "purchases" : purchases });
+});
+
+//API.md 6번
+app.post("/api/purchases", requireLogin, (req, res) => {
+    const body = req.body ?? {};
+    //appId를 제대로 전달받지 못했거나 빈 문자열인 경우
+    if(!isString(body.appId) || body.appId.length < 1) throw new ApiError(400, "VALIDATION_ERROR", "입력이 형식에 맞지 않아요.");
+
+    const appFound = db.apps.find((app) => app.id === body.appId);
+
+    //앱을 찾을 수 없는 경우
+    if(!appFound) throw new ApiError(404, "APP_NOT_FOUND", "앱을 찾을 수 없어요.");
+
+    //내 앱인 경우
+    if(appFound.sellerId === req.user.id) throw new ApiError(400, "OWN_APP", "내가 등록한 앱은 구매할 수 없어요.");
+
+    //이미 구매한 경우
+    if(hasPurchased(req.user.id, appFound.id)) throw new ApiError(409, "ALREADY_PURCHASED", "이미 구매한 앱이에요.");
+
+    //포인트가 부족한 경우
+    if(appFound.price > req.user.points) throw new ApiError(400, "INSUFFICIENT_POINTS", `포인트가 ${formatPoints(appFound.price - req.user.points)} 부족해요.`);
+
+    //판매자를 찾지 못한 경우(이후 발생할 수 있는 상황)
+    const seller = db.users.find((user) => user.id === appFound.sellerId);
+    if(!seller) throw new Error(`판매자를 찾을 수 없음: appId=${appFound.id}, sellerId=${appFound.sellerId}`);
+    
+    //구매기록 추가
+    db.purchases.push({ "id": makeId('p'), "buyerId": req.user.id, "appId": appFound.id, "price": appFound.price, "createdAt": new Date().toISOString() });
+
+    //포인트 이동
+    req.user.points -= appFound.price;
+    seller.points += appFound.price;
+
+    return res.status(201).end();
+});
+
+//API.md 7번
+
 
 //없는 경로 처리
 app.use((req, res) => {
@@ -200,3 +255,12 @@ function makeId(prefix) {
     return prefix + "-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 }
 
+//포인트 표시 도우미 함수
+function formatPoints(n) {
+  return n.toLocaleString("ko-KR") + "P";
+}
+
+//API.md 1 ,6 공통함수 --- 구매여부에 따라 true혹은 false를 반환
+function hasPurchased(userId, appId) {
+    return db.purchases.some((purchase) => purchase.appId === appId && purchase.buyerId === userId);
+}
