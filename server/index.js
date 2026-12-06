@@ -167,7 +167,37 @@ app.post("/api/purchases", requireLogin, (req, res) => {
 });
 
 //API.md 7번
+app.post("/api/apps", requireLogin, (req, res) => {
+    const body = req.body ?? {};
+    //name 검사
+    if(!isString(body.name) || body.name.trim().length < 1) throw new ApiError(400, "VALIDATION_ERROR", "앱 이름을 입력해 주세요.");
+    const cleanName = body.name.trim();
+    //tagline 검사
+    if(!isString(body.tagline) || body.tagline.trim().length < 1) throw new ApiError(400, "VALIDATION_ERROR", "한 줄 소개를 입력해 주세요.");
+    const cleanTagline = body.tagline.trim();
+    //description 검사
+    if(!isString(body.description) || body.description.trim().length < 1) throw new ApiError(400, "VALIDATION_ERROR", "상세 설명을 입력해 주세요.");
+    const cleanDescription = body.description.trim();
+    //category 검사
+    if(!isString(body.category) || !(Object.hasOwn(db.CATEGORIES, body.category))) throw new ApiError(400, "VALIDATION_ERROR", "입력이 형식에 맞지 않아요.");
+    //price 검사
+    if(!Number.isInteger(body.price) || !(0 <= body.price && body.price <= 100000)) throw new ApiError(400, "VALIDATION_ERROR", "가격은 0~100,000 사이의 정수로 입력해 주세요.");
+    //url 검사
+    if (!isString(body.url) || !isHTTPUrl(body.url.trim())) throw new ApiError(400, "VALIDATION_ERROR", "앱 주소는 http:// 또는 https://로 시작해야 해요.");
+    const cleanUrl = body.url.trim();
+    //screenshot 검사
+    if (!isString(body.screenshot) || (body.screenshot.trim() !== "" && !isHTTPUrl(body.screenshot.trim()))) throw new ApiError(400, "VALIDATION_ERROR", "스크린샷 주소는 http:// 또는 https://로 시작해야 해요.");
+    const cleanScreenshot = body.screenshot.trim();
+    //tool 검사
+    if(!isString(body.tool)) throw new ApiError(400, "VALIDATION_ERROR", "입력이 형식에 맞지 않아요.");
+    const cleanTool = body.tool.trim();
 
+    const newAppId = makeId('a');
+    //앱 추가
+    db.apps.push({ "id": newAppId, "name": cleanName, "tagline": cleanTagline, "description": cleanDescription, "category": body.category, "price": body.price, "url": cleanUrl, "screenshot": cleanScreenshot, "tool": cleanTool, "sellerId": req.user.id, "createdAt": new Date().toISOString() });
+
+    return res.status(201).json({ "app" : { "id": newAppId } });
+})
 
 //없는 경로 처리
 app.use((req, res) => {
@@ -263,4 +293,14 @@ function formatPoints(n) {
 //API.md 1 ,6 공통함수 --- 구매여부에 따라 true혹은 false를 반환
 function hasPurchased(userId, appId) {
     return db.purchases.some((purchase) => purchase.appId === appId && purchase.buyerId === userId);
+}
+
+//http 또는 https로 시작하는 url이 맞는지 검사
+function isHTTPUrl(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch (e) {
+    return false;
+  }
 }
