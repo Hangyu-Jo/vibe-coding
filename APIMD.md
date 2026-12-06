@@ -190,9 +190,9 @@
 
 - **purchasedHTML()** — 수정 `[async]` `[await fetch]`
   - 로그인한 사용자의 구매 기록을 요청한다. → `GET /api/me/purchases`
-  - 구매 기록마다 `app`, `price`, `createdAt` 필드를 받는다.
+  - 구매 기록마다 `app`, `price`, `createdAt` 필드를 받는다.(구매했던 app이 삭제된 경우 app필드는 null.)
     - `appId`만 받으면 앱 카드를 그리려고 앱을 다시 조회해야 하므로 `app`을 통째로 받는다.
-    - `map` 안에서 `getApp(p.appId)` 대신 `p.app` 사용
+    - `map` 안에서 `getApp(p.appId)` 대신 `p.app` 사용.(p.app이 null인 경우는 건너뛴다. --- if (!app) return ""; 유지)
   - 주소 복사 버튼: `data-copy="${esc(app.id)}"` → `data-copy="${esc(app.url)}"`
     - 아래 목록 `click` 콜백에서 `getApp`을 다시 부르지 않아도 된다.
     - `esc`를 빼면 안 된다. `isSafeUrl`은 앞부분만 확인하므로, url에 `"`가 있으면 속성이 깨진다.
@@ -295,6 +295,7 @@
 - **쿠키 인증은 교차 출처 설정이 필요**
   - 프론트(github.io)와 서버(Render)의 주소가 다르다.
   - 서버에 CORS와 쿠키 설정(`SameSite=None; Secure`)이 필요하다. (4단계, 6단계에서 다룸)
+- **깨진 JSON을 제외한 용량문제와 같은 클라이언트 오류가 발생했을 때 500으로 처리되는 경우가 있을 수 있음.**
 
 ---
 

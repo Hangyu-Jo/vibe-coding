@@ -1,3 +1,9 @@
+#'/' 가 끝에 있으면 폴더만 무시, 없으면 폴더, 파일 모두 무시
+#'/' 가 중간이나 앞에 있으면 현재 .gitignore가 있는 폴더 기준으로 적용
+
+#테스트용 파일(세션 id가 포함되어 있음)
+server/test-bodies/
+
 # npm 패키지 (npm install로 언제든 복원 가능)
 node_modules/
 
