@@ -11,16 +11,20 @@ const root = document.getElementById("detail-root");
 
 let previewTimer = null;
 
-function render() {
-  const app = getApp(appId);
+async function render() {
+  stopPreview();
+  //appId가 null이거나 빈 문자열인 경우
+  if(!appId) {
+    root.innerHTML = `<div class="empty">앱을 찾을 수 없어요. <a href="index.html">마켓으로 돌아가기</a></div>`;
+    return;
+  }
+  const [ app, user ] = await Promise.all([getApp(appId), getCurrentUser()]);
   if (!app) {
     root.innerHTML = `<div class="empty">앱을 찾을 수 없어요. <a href="index.html">마켓으로 돌아가기</a></div>`;
     return;
   }
   document.title = `${app.name} · deepsolve`;
 
-  const seller = getUser(app.sellerId);
-  const user = getCurrentUser();
   const owned = canOpenApp(user, app);
   const isSeller = user && user.id === app.sellerId;
 
@@ -52,9 +56,9 @@ function render() {
         <div class="price">${formatPrice(app.price)}</div>
         <div id="action-area">${actionAreaHTML(app, user, owned, isSeller)}</div>
         <div class="info">
-          <div><span class="muted">판매자</span><span>${esc(seller ? seller.name : "알 수 없음")}</span></div>
+          <div><span class="muted">판매자</span><span>${esc(app.sellerName)}</span></div>
           <div><span class="muted">만든 도구</span><span>${esc(app.tool || "-")}</span></div>
-          <div><span class="muted">구매 수</span><span>${purchaseCount(app.id)}</span></div>
+          <div><span class="muted">구매 수</span><span>${app.purchaseCount}</span></div>
           <div><span class="muted">등록일</span><span>${formatDate(app.createdAt)}</span></div>
         </div>
       </aside>
@@ -89,21 +93,34 @@ function actionAreaHTML(app, user, owned, isSeller) {
 function bindEvents(app, owned) {
   const buyBtn = document.getElementById("buy-btn");
   if (buyBtn) {
-    buyBtn.addEventListener("click", () => {
+    buyBtn.addEventListener("click", async () => {
       const msg = app.price === 0
         ? `'${app.name}'을(를) 무료로 받을까요?`
         : `${formatPoints(app.price)}를 사용해 '${app.name}'을(를) 구매할까요?`;
       if (!confirm(msg)) return;  //confirm은 window 객체에 적용 가능한 브라우저 제공 함수
-
-      const result = purchaseApp(app.id);
-      if (!result.ok) {
-        showToast(result.message);
-        return;
+      buyBtn.disabled = true;
+      let result = null;
+      try {
+        result = await purchaseApp(app.id);
+        if (!result.ok) {
+          showToast(result.message);
+          await Promise.all([renderHeader(), render()]);
+          return;
+        }
+        showToast("구매 완료! 이제 앱을 열 수 있어요.");
+        await Promise.all([renderHeader(), render()]);   // 헤더의 포인트도 새로 그립니다
+      } catch(e) {
+        showToast(e.message);
+        if(result?.ok === true) {
+          root.innerHTML = `<div class="empty">구매는 완료됐어요. 새로고침해 주세요.</div>`;
+        }
+        else if(result?.ok === false) {
+          root.innerHTML = `<div class="empty">새로고침해 주세요.</div>`;
+        }
+        else {
+          buyBtn.disabled = false;
+        }
       }
-      stopPreview();
-      showToast("구매 완료! 이제 앱을 열 수 있어요.");
-      renderHeader();   // 헤더의 포인트도 새로 그립니다
-      render();
     });
   }
 
@@ -165,5 +182,13 @@ function stopPreview() {
   clearInterval(previewTimer);
   previewTimer = null;
 }
-
-render();
+async function init() {
+  try {
+    root.innerHTML = `<div class="empty">불러오는 중...</div>`;
+    await render();
+  } catch(e) { 
+    showToast(e.message);
+    root.innerHTML = `<div class="empty">앱 정보를 불러오지 못했어요.</div>`;
+  }
+}
+init();
