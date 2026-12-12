@@ -100,6 +100,7 @@ function bindEvents(app, owned) {
       if (!confirm(msg)) return;  //confirm은 window 객체에 적용 가능한 브라우저 제공 함수
       buyBtn.disabled = true;
       let result = null;
+      //finally를 덧붙여 buyBtn.disabled = false로 일괄 적용하는 것이 실수를 줄일 수 있음(새로 렌더링된 경우는 이전화면의 버튼이 disabled인지 아닌지 상관없음)
       try {
         result = await purchaseApp(app.id);
         if (!result.ok) {
