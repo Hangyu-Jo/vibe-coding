@@ -17,7 +17,6 @@
     .item-body a { text-decoration: none; font-weight: 700; }
     .item-body p { font-size: 13px; }
     .item-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
-    .reset { margin-top: 40px; text-align: center; font-size: 13px; }
     @media (max-width: 560px) {
       .item { flex-wrap: wrap; }
       .item-actions { width: 100%; justify-content: stretch; }
@@ -45,11 +44,6 @@
       <button class="tab" type="button" data-tab="selling">내가 등록한 앱</button>
     </div>
     <div class="list" id="list"></div>
-
-    <p class="reset muted">
-      데모 데이터를 처음 상태로 되돌리고 싶다면
-      <button class="btn-link" id="reset-btn" type="button">데모 초기화</button>
-    </p>
   </main>
 
   <script src="js/data.js"></script>

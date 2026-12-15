@@ -196,7 +196,7 @@
     - `map` 안에서 `getApp(p.appId)` 대신 `p.app` 사용.(p.app이 null인 경우는 건너뛴다. --- if (!app) return ""; 유지)
   - 주소 복사 버튼: `data-copy="${esc(app.id)}"` → `data-copy="${esc(app.url)}"`
     - 아래 목록 `click` 콜백에서 `getApp`을 다시 부르지 않아도 된다.
-    - `esc`를 빼면 안 된다. `isSafeUrl`은 앞부분만 확인하므로, url에 `"`가 있으면 속성이 깨진다.
+    - `esc`를 빼면 안 된다. `isHTTPUrl`은 앞부분만 확인하므로, url에 `"`가 있으면 속성이 깨진다.
 
 - **sellingHTML()** — 수정 `[async]` `[await fetchApps]`
   - `fetchApps()` 사용
@@ -292,7 +292,7 @@
   - 상세 화면의 미리 써보기(iframe)도 url이 필요하므로 이미 같은 한계가 있다.
   - 제대로 막으려면 서버 프록시나 임시 토큰이 필요하다. MVP에서는 다루지 않는다.
 - **판매 수익 = 판매 수 × 현재 가격**: 가격이 바뀌지 않는다는 전제
-- **같은 값이 프론트와 서버 두 곳에 있음**: `STARTING_POINTS`, `CATEGORIES`, `isSafeUrl`
+- **같은 값이 프론트와 서버 두 곳에 있음**: `STARTING_POINTS`, `CATEGORIES`, `isHTTPUrl`
 - **쿠키 인증은 교차 출처 설정이 필요**
   - 프론트(github.io)와 서버(Render)의 주소가 다르다.
   - 서버에 CORS와 쿠키 설정(`SameSite=None; Secure`)이 필요하다. (4단계, 6단계에서 다룸)
