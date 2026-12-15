@@ -2,9 +2,16 @@
 const express = require("express");
 const app = express();
 
+//메모리에 배열로 저장한 db import
 const db = require("./db");
+//session id 만들기에 필요한 module import
 const crypto = require("crypto");
+//브라우저가 보낸 요청 헤더에서 쿠키 읽을 수 있도록 cookie-parser import
 const cookieParser = require("cookie-parser");
+//응답 헤더에 ALLOW-ORIGIN 설정을 위해 cors import
+const cors = require("cors");
+//환경변수(origin이 쉼표와 공백을 사이에 두고 나열된 문자열)에 담긴 origin을 배열에 담기(환경변수가 없거나 빈 문자열인 경우 http://localhost:5500만 배열에 담기)
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "http://localhost:5500").split(",").map((origin) => origin.trim()).filter((s) => s !== "");
 
 //오류처리 미들웨어를 위한 클래스 만들기
 class ApiError extends Error {
@@ -14,6 +21,12 @@ class ApiError extends Error {
         this.code = code;
     }
 }
+
+//요청 헤더의 origin확인하고 응답을 읽을 수 있도록 허락할지 res 헤더에 반영
+app.use(cors({ "origin": (reqOrigin, cb) => {
+    if(!reqOrigin || ALLOWED_ORIGINS.includes(reqOrigin)) cb(null, true);
+    else cb(null, false);
+}, "credentials": true }));
 
 //요청본문 읽어오기
 app.use(express.json());

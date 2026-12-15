@@ -11,10 +11,17 @@ function nextPage() {
 }
 
 // 이미 로그인했다면 바로 돌려보냅니다
-if (getCurrentUser()) location.replace(nextPage());
+async function init() {
+  try {
+    if (await getCurrentUser()) location.replace(nextPage());
+  } catch(e) { showToast(e.message); }
+}
+init();
 
 const loginForm = document.getElementById("login-form");
 const signupForm = document.getElementById("signup-form");
+const loginBtn = loginForm.querySelector('button[type="submit"]');
+const signupBtn = signupForm.querySelector('button[type="submit"]');
 
 // 탭 전환
 function showTab(name) {
@@ -28,7 +35,7 @@ if (location.hash === "#signup") showTab("signup");
 const isEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
 
 // 로그인
-loginForm.addEventListener("submit", (e) => {
+loginForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const email = document.getElementById("login-email").value;
   const password = document.getElementById("login-password").value;
@@ -37,13 +44,20 @@ loginForm.addEventListener("submit", (e) => {
   if (!isEmail(email)) return (errorEl.textContent = "이메일 형식을 확인해 주세요.");
   if (!password) return (errorEl.textContent = "비밀번호를 입력해 주세요.");
 
-  const result = logIn({ email, password });
-  if (!result.ok) return (errorEl.textContent = result.message);
-  location.href = nextPage();
+  loginBtn.disabled = true;
+  try {
+    const result = await logIn({ email, password });
+    if (!result.ok) return (errorEl.textContent = result.message);
+    location.href = nextPage();
+  } catch(e) { 
+    errorEl.textContent = e.message; 
+  } finally {
+    loginBtn.disabled = false;
+  }
 });
 
 // 회원가입 (유효성 검사 후 가입)
-signupForm.addEventListener("submit", (e) => {
+signupForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const name = document.getElementById("signup-name").value;
   const email = document.getElementById("signup-email").value;
@@ -54,8 +68,15 @@ signupForm.addEventListener("submit", (e) => {
   if (!isEmail(email)) return (errorEl.textContent = "이메일 형식을 확인해 주세요.");
   if (password.length < 4) return (errorEl.textContent = "비밀번호는 4자 이상이어야 해요.");
 
-  const result = signUp({ name, email, password });
-  if (!result.ok) return (errorEl.textContent = result.message);
-  sessionStorage.setItem("deepsolve:welcome", "1");
-  location.href = nextPage();
+  signupBtn.disabled = true;
+  try {
+    const result = await signUp({ name, email, password });
+    if (!result.ok) return (errorEl.textContent = result.message);
+    sessionStorage.setItem("deepsolve:welcome", "1");
+    location.href = nextPage();
+  } catch(e) { 
+    errorEl.textContent = e.message; 
+  } finally {
+    signupBtn.disabled = false;
+  }
 });

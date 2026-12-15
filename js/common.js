@@ -1,117 +1,66 @@
 /* =========================================================
    공통 기능
-   - 데이터 저장/불러오기 (localStorage)
    - 로그인 상태 관리
    - 공통 헤더 그리기
-   - 구매 처리 (포인트 이동)
+   - 구매 요청
    - 자잘한 도우미 함수
    ========================================================= */
 
-const STORAGE_KEY = "deepsolve:v1";
+/* ---------- 1. 조회 도우미 ---------- */
 
-/* ---------- 1. 데이터 저장소 ---------- */
-
-// 브라우저에 저장된 데이터를 불러옵니다. 없으면 목 데이터로 시작합니다.
-function loadDB() {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) return JSON.parse(saved);
-  } catch (e) {
-    console.warn("저장된 데이터를 읽지 못해 기본 데이터로 시작합니다.", e);
-  }
-  return createSeedDB();
+async function fetchApps() {
+  const { ok, data } = await api("/api/apps");
+  if(ok) return data.apps;
+  throwApiError(data);
 }
-
-function createSeedDB() {
-  // 원본 목 데이터가 바뀌지 않도록 복사해서 씁니다
-  return {
-    users: structuredClone(SEED_USERS),
-    apps: structuredClone(SEED_APPS),
-    purchases: structuredClone(SEED_PURCHASES),
-    currentUserId: null,
-  };
+async function getApp(id) {
+  const { ok, data } = await api(`/api/apps/${encodeURIComponent(id)}`);
+  if(ok) return data.app;
+  if(data?.error?.code === "APP_NOT_FOUND") return null;
+  throwApiError(data);
 }
-
-function saveDB() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
-  } catch (e) {
-    showToast("브라우저에 저장하지 못했어요. 새로고침하면 변경 내용이 사라질 수 있어요.");
-  }
-}
-
-// 데모 데이터를 처음 상태로 되돌립니다
-function resetDB() {
-  try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* 무시 */ }
-  db = createSeedDB();
-}
-
-// 페이지가 열릴 때 한 번 불러와서 계속 사용합니다
-let db = loadDB();
-
-/* ---------- 2. 조회 도우미 ---------- */
-
-function getUser(id) {
-  return db.users.find((u) => u.id === id) || null;
-}
-function getApp(id) {
-  return db.apps.find((a) => a.id === id) || null;
-}
-function getCurrentUser() {
-  return db.currentUserId ? getUser(db.currentUserId) : null;
-}
-function purchaseCount(appId) {
-  return db.purchases.filter((p) => p.appId === appId).length;
-}
-function hasPurchased(userId, appId) {
-  return db.purchases.some((p) => p.buyerId === userId && p.appId === appId);
+async function getCurrentUser() {
+  const { ok, data } = await api("/api/me");
+  if(ok) return data.user;
+  if(data?.error?.code === "UNAUTHENTICATED") return null;
+  throwApiError(data);
 }
 // 이 사용자가 앱을 열 수 있는가? (구매했거나 본인이 판매자)
 function canOpenApp(user, app) {
   if (!user) return false;
-  return app.sellerId === user.id || hasPurchased(user.id, app.id);
+  return app.sellerId === user.id || app.hasPurchased;
 }
 
-/* ---------- 3. 로그인 / 회원가입 ---------- */
-// ⚠️ 데모용입니다. 비밀번호를 브라우저에 그대로 저장하므로 실제 비밀번호를 쓰면 안 됩니다.
+/* ---------- 2. 로그인 / 회원가입 ---------- */
 
-function signUp({ name, email, password }) {
+async function signUp({ name, email, password }) {
   email = email.trim().toLowerCase();
-  if (db.users.some((u) => u.email === email)) {
-    return { ok: false, message: "이미 가입된 이메일이에요." };
-  }
   const user = {
-    id: makeId("u"),
     name: name.trim(),
     email, //축약표현(키와 변수명이 같은 경우 사용)
-    password,
-    points: STARTING_POINTS,
+    password
   };
-  db.users.push(user);
-  db.currentUserId = user.id;
-  saveDB();
-  return { ok: true, user };
+  const { ok, data } = await api("/api/auth/signup", { "method": "POST", "body": user });
+  if(ok) return { "ok": true };
+  return returnOrThrow(data, ["VALIDATION_ERROR", "EMAIL_TAKEN"]);
 }
 
-function logIn({ email, password }) {
+async function logIn({ email, password }) {
   email = email.trim().toLowerCase();
-  const user = db.users.find((u) => u.email === email);
-  if (!user || user.password === null || user.password !== password) {
-    return { ok: false, message: "이메일 또는 비밀번호가 맞지 않아요." };
-  }
-  db.currentUserId = user.id;
-  saveDB();
-  return { ok: true, user };
+  const { ok, data } = await api("/api/auth/login", { "method": "POST", "body": { email, password } });
+  if(ok) return { "ok": true };
+  return returnOrThrow(data, ["VALIDATION_ERROR", "INVALID_CREDENTIALS"]);
 }
 
-function logOut() {
-  db.currentUserId = null;
-  saveDB();
+async function logOut() {
+  const { ok, data } = await api("/api/auth/logout", { "method": "POST" });
+  if(ok) return;
+  throwApiError(data);
 }
 
 // 로그인이 필요한 페이지에서 호출합니다. 로그인 안 했으면 로그인 페이지로 보냅니다.
-function requireLogin() {
-  const user = getCurrentUser();
+async function requireLogin() {
+  const user = await getCurrentUser();
   if (!user) {
     const next = location.pathname.split("/").pop() + location.search;
     location.href = "login.html?next=" + encodeURIComponent(next);
@@ -120,42 +69,18 @@ function requireLogin() {
   return user;
 }
 
-/* ---------- 4. 구매 (포인트 이동) ---------- */
-// 확인 → 구매자 포인트 차감 → 판매자 포인트 증가 → 구매 기록 추가
-// 네 가지가 모두 끝난 뒤 한 번에 저장합니다.
+/* ---------- 3. 구매 요청 ---------- */
 
-function purchaseApp(appId) {
-  const buyer = getCurrentUser();
-  const app = getApp(appId);
-
-  if (!buyer) return { ok: false, message: "로그인이 필요해요." };
-  if (!app) return { ok: false, message: "앱을 찾을 수 없어요." };
-  if (app.sellerId === buyer.id) return { ok: false, message: "내가 등록한 앱은 구매할 수 없어요." };
-  if (hasPurchased(buyer.id, app.id)) return { ok: false, message: "이미 구매한 앱이에요." };
-  if (buyer.points < app.price) {
-    return { ok: false, message: `포인트가 ${formatPoints(app.price - buyer.points)} 부족해요.` };
-  }
-
-  const seller = getUser(app.sellerId);
-  buyer.points -= app.price;
-  if (seller) seller.points += app.price;
-  db.purchases.push({
-    id: makeId("p"),
-    buyerId: buyer.id,
-    appId: app.id,
-    price: app.price,
-    createdAt: new Date().toISOString(),
-  });
-  saveDB();
-  return { ok: true };
+async function purchaseApp(appId) {
+  const { ok, data } = await api("/api/purchases", { "method": "POST", "body": { appId } });
+  if(ok) return { "ok": true };
+  return returnOrThrow(data, ["INSUFFICIENT_POINTS", "VALIDATION_ERROR", "OWN_APP", "UNAUTHENTICATED", "APP_NOT_FOUND", "ALREADY_PURCHASED"]);
 }
 
-/* ---------- 5. 앱 등록 ---------- */
+/* ---------- 4. 앱 등록 ---------- */
 
-function createApp(fields) {
-  const user = getCurrentUser();
+async function createApp(fields) {
   const app = {
-    id: makeId("a"),
     name: fields.name.trim(),
     tagline: fields.tagline.trim(),
     description: fields.description.trim(),
@@ -163,24 +88,24 @@ function createApp(fields) {
     price: Number(fields.price),
     url: fields.url.trim(),
     screenshot: fields.screenshot.trim(),
-    tool: fields.tool.trim(),
-    sellerId: user.id,
-    createdAt: new Date().toISOString(),
+    tool: fields.tool.trim()
   };
-  db.apps.push(app);
-  saveDB();
-  return app;
+  const { ok, data } = await api("/api/apps", { "method": "POST", "body": app });
+  if(ok) return { "ok": true, "id": data.app.id };
+  return returnOrThrow(data, ["UNAUTHENTICATED", "VALIDATION_ERROR"]);
 }
 
-/* ---------- 6. 공통 헤더 ---------- */
+/* ---------- 5. 공통 헤더 ---------- */
 // 각 페이지의 <header id="site-header"></header> 자리에 헤더를 그립니다.
 
-function renderHeader() {
+async function renderHeader() {
   const el = document.getElementById("site-header");
   if (!el) return;
 
   const page = location.pathname.split("/").pop() || "index.html";
-  const user = getCurrentUser();
+  let user = null;
+  let loadError = null;
+  try { user = await getCurrentUser(); } catch(e) { loadError = e; }
   const navItems = [
     { href: "index.html", label: "마켓", match: ["index.html", "detail.html", ""] },
     { href: "sell.html", label: "앱 등록", match: ["sell.html"] },
@@ -210,14 +135,17 @@ function renderHeader() {
 
   const logoutBtn = document.getElementById("logout-btn");
   if (logoutBtn) {
-    logoutBtn.addEventListener("click", () => {
-      logOut();
-      location.href = "index.html";
+    logoutBtn.addEventListener("click", async () => {
+      try { 
+        await logOut();
+        location.href = "index.html";
+      } catch(e) { showToast(e.message); }
     });
   }
+  if(loadError) throw loadError;
 }
 
-/* ---------- 7. 앱 카드 / 썸네일 ---------- */
+/* ---------- 6. 앱 카드 / 썸네일 ---------- */
 
 function thumbHTML(app) {
   if (app.screenshot) {
@@ -227,7 +155,6 @@ function thumbHTML(app) {
 }
 
 function appCardHTML(app) {
-  const seller = getUser(app.sellerId);
   return `
     <a class="app-card" href="detail.html?id=${encodeURIComponent(app.id)}">
       ${thumbHTML(app)}
@@ -236,14 +163,14 @@ function appCardHTML(app) {
         <h3 class="app-card-title">${esc(app.name)}</h3>
         <p class="app-card-tagline">${esc(app.tagline)}</p>
         <div class="app-card-meta">
-          <span>${esc(seller ? seller.name : "알 수 없음")} · 구매 ${purchaseCount(app.id)}</span>
+          <span>${esc(app.sellerName)} · 구매 ${app.purchaseCount}</span>
           <span class="price">${formatPrice(app.price)}</span>
         </div>
       </div>
     </a>`;
 }
 
-/* ---------- 8. 도우미 함수 ---------- */
+/* ---------- 7. 도우미 함수 ---------- */
 
 // 사용자가 입력한 글자를 HTML로 해석하지 않도록 바꿉니다 (보안)
 function esc(value) {
@@ -266,19 +193,15 @@ function formatDate(iso) {
   return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`;
 }
 
-function makeId(prefix) {
-  return prefix + "-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-}
-
-// 앱 주소를 완전한 주소(https://...)로 바꿉니다. 샘플 앱처럼 상대 주소인 경우에 필요합니다.
+// 앱 주소를 완전한 주소(https://...)로 바꿉니다. 상대 주소를 받지 않으므로 필요 없지만 코드 수정 최소화를 위해 유지
 function absoluteUrl(url) {
   return new URL(url, location.href).href;
 }
 
-// http/https 주소이거나 이 사이트 안의 상대 주소인지 확인합니다 (javascript: 같은 위험한 주소 차단)
-function isSafeUrl(url) {
+//http 또는 https로 시작하는 url이 맞는지 검사
+function isHTTPUrl(url) {
   try {
-    const u = new URL(url, location.href);
+    const u = new URL(url);
     return u.protocol === "http:" || u.protocol === "https:";
   } catch (e) {
     return false;
@@ -309,17 +232,53 @@ function showToast(message) {
   toastTimer = setTimeout(() => el.classList.add("hidden"), 2500);
 }
 
-/* ---------- 9. 시작 ---------- */
-// 다른 탭에서 로그인/구매하면 이 탭에도 반영되도록 합니다
-window.addEventListener("storage", (e) => {
-  if (e.key === STORAGE_KEY) location.reload();
-});
+/* ---------- 8. 시작 ---------- */
 
-document.addEventListener("DOMContentLoaded", () => {
-  renderHeader();
+document.addEventListener("DOMContentLoaded", async () => {
+  try { await renderHeader(); } catch(e) { showToast(e.message); }
   // 회원가입 직후 한 번만 환영 메시지를 보여줍니다
   if (sessionStorage.getItem("deepsolve:welcome")) {
     sessionStorage.removeItem("deepsolve:welcome");
     showToast(`가입을 환영해요! ${formatPoints(STARTING_POINTS)}를 드렸어요 🎁`);
   }
 });
+
+
+// api 도우미 함수
+async function api(path, { method = "GET", body } = {}) {
+  const fetchOptions = { "method": method, "credentials": "include" };
+  if(body !== undefined) {
+    fetchOptions.headers = { "Content-Type": "application/json" };
+    fetchOptions.body = JSON.stringify(body);
+  }
+
+  let res = null;
+  let text = null;
+  try { 
+    res = await fetch(API_BASE + path, fetchOptions);
+    text = await res.text();
+  }
+  catch(e) { 
+    console.error(e);
+    throw new Error("서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.", { "cause": e });
+  }
+
+  let data = null;
+  try {
+    if(text) data = JSON.parse(text);
+  } catch(e) {}
+
+  if(500 <= res.status) throw new Error(data?.error?.message ?? "서버에 문제가 생겼어요. 잠시 후 다시 시도해 주세요.");
+  return { "ok": res.ok, "status": res.status, "data": data };
+}
+
+// 예기치 못한 오류 발생 시 throw
+function throwApiError(data) {
+  throw new Error(data?.error?.message ?? "예기치 못한 오류가 발생했어요.");
+}
+
+//예상된 오류인지 확인(아니면 throw)
+function returnOrThrow(data, codes = []) {
+  if(codes.includes(data?.error?.code)) return { "ok": false, "message": data.error.message };
+  else throwApiError(data);
+}

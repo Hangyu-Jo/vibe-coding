@@ -4,9 +4,51 @@
    - 구매한 앱: [앱 열기], [주소 복사]
    - 내가 등록한 앱: 판매 수, 번 포인트
    ========================================================= */
-
-const me = requireLogin();
+let me = null;
 let currentTab = "purchased";
+
+async function init() {
+  try {
+    me = await requireLogin();
+  } catch(e) {
+    showToast(e.message);
+    document.getElementById("list").innerHTML = `<div class="empty">불러오지 못했어요. </div>`;
+  }
+
+  if (me) {
+    renderProfile();
+
+    document.querySelectorAll(".tab").forEach((t) =>
+      t.addEventListener("click", async () => {
+        currentTab = t.dataset.tab;
+        const tab = t.dataset.tab;
+        try {
+          await renderList();
+        } catch(e) {
+          showToast(e.message);
+          if(tab === currentTab) document.getElementById("list").innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+        }
+      })
+    );
+
+    const tab = currentTab;
+    try {
+      await renderList();
+    } catch(e) {
+      showToast(e.message);
+      if(tab === currentTab) document.getElementById("list").innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+    }
+
+    // [주소 복사] 버튼들
+    document.getElementById("list").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-copy]");
+      if (!btn) return;
+      copyText(absoluteUrl(btn.dataset.copy));
+    });
+  }
+}
+
+
 
 function renderProfile() {
   document.getElementById("user-name").textContent = `${me.name} 님`;
@@ -14,9 +56,15 @@ function renderProfile() {
   document.getElementById("user-points").textContent = formatPoints(me.points);
 }
 
-function purchasedHTML() {
-  const mine = db.purchases
-    .filter((p) => p.buyerId === me.id)
+async function purchasedHTML() {
+  const {ok, data} = await api("/api/me/purchases");
+  if(!ok && data?.error?.code === "UNAUTHENTICATED") {
+    return `<div class="empty">새로고침 후 다시 로그인 해주세요.</div>`;
+  }
+  if(!ok) {
+    throw new Error(data?.error?.message ?? "예기치 못한 오류가 발생했어요.");
+  }
+  const mine = data.purchases
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   if (mine.length === 0) {
@@ -24,7 +72,7 @@ function purchasedHTML() {
   }
   return mine
     .map((p) => {
-      const app = getApp(p.appId);
+      const app = p.app;
       if (!app) return "";
       return `
         <div class="item">
@@ -35,15 +83,15 @@ function purchasedHTML() {
           </div>
           <div class="item-actions">
             <a class="btn btn-primary btn-sm" href="${esc(app.url)}" target="_blank" rel="noopener">앱 열기 ↗</a>
-            <button class="btn btn-sm" type="button" data-copy="${esc(app.id)}">주소 복사</button>
+            <button class="btn btn-sm" type="button" data-copy="${esc(app.url)}">주소 복사</button>
           </div>
         </div>`;
     })
     .join("");
 }
 
-function sellingHTML() {
-  const mine = db.apps
+async function sellingHTML() {
+  const mine = (await fetchApps())
     .filter((a) => a.sellerId === me.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
@@ -52,14 +100,12 @@ function sellingHTML() {
   }
   return mine
     .map((app) => {
-      const sales = db.purchases.filter((p) => p.appId === app.id);
-      const earned = sales.reduce((sum, p) => sum + p.price, 0);
       return `
         <div class="item">
           ${thumbHTML(app)}
           <div class="item-body">
             <a href="detail.html?id=${encodeURIComponent(app.id)}">${esc(app.name)}</a>
-            <p class="muted">${formatPrice(app.price)} · 판매 ${sales.length}건 · 수익 ${formatPoints(earned)}</p>
+            <p class="muted">${formatPrice(app.price)} · 판매 ${app.purchaseCount}건 · 수익 ${formatPoints(app.price*app.purchaseCount)}</p>
           </div>
           <div class="item-actions">
             <a class="btn btn-sm" href="${esc(app.url)}" target="_blank" rel="noopener">앱 열기 ↗</a>
@@ -69,33 +115,13 @@ function sellingHTML() {
     .join("");
 }
 
-function renderList() {
+async function renderList() {
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === currentTab));
-  document.getElementById("list").innerHTML = currentTab === "purchased" ? purchasedHTML() : sellingHTML();
+  document.getElementById("list").innerHTML = `<div class="empty">불러오는 중...</div>`;
+  const tab = currentTab;
+  const html = tab === "purchased" ? await purchasedHTML(): await sellingHTML();
+  if(tab !== currentTab) return;
+  document.getElementById("list").innerHTML = html;
 }
 
-if (me) {
-  renderProfile();
-  renderList();
-
-  document.querySelectorAll(".tab").forEach((t) =>
-    t.addEventListener("click", () => {
-      currentTab = t.dataset.tab;
-      renderList();
-    })
-  );
-
-  // [주소 복사] 버튼들
-  document.getElementById("list").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-copy]");
-    if (!btn) return;
-    const app = getApp(btn.dataset.copy);
-    if (app) copyText(absoluteUrl(app.url));
-  });
-
-  document.getElementById("reset-btn").addEventListener("click", () => {
-    if (!confirm("모든 계정, 등록한 앱, 구매 기록을 지우고 처음 상태로 되돌릴까요?")) return;
-    resetDB();
-    location.href = "index.html";
-  });
-}
+init();

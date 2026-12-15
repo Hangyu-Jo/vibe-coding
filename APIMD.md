@@ -103,7 +103,8 @@
   - 로그인한 사용자가 앱 id를 보내 구매한다. → `POST /api/purchases`
   - 서버가 한 번에 처리: 구매 기록 등록 + 구매자 포인트 차감 + 판매자 포인트 증가.
 
-- **createApp(fields)** — 수정 `[async]` `[await fetch]` res.ok가 false일 때 null을 반환하도록 수정.(sell.js도 이에 맞춰 수정)
+- **createApp(fields)** — 수정 `[async]` `[await fetch]`
+  - res.ok가 true인 경우 { ok: true, id }를 반환하며 false인 경우 예상된 오류인 경우에는 { ok: false, message }를 반환하지만 예상하지 못한 오류가 발생한 경우 throw(이에 맞춰 sell.js도 수정)
   - 로그인한 사용자가 앱 정보를 보내 등록한다. → `POST /api/apps` (앱 정보를 보내기 전에 문자열 필드는 trim, price는 Number(fields.price)로 바꾸어 보내는 현재 형식 유지)
   - 판매자(`sellerId`)는 프론트가 보내지 않고 서버가 세션으로 정한다.
 
@@ -174,7 +175,7 @@
 - **카테고리 select 채우기** — 유지 (`CATEGORIES` 사용)
 - **validate(f)** — 유지
 - **본문** — `async function init()`으로 감싼다 `[await requireLogin]`
-- 등록 form `submit` 콜백 — `[async]` `[await createApp]`  + app이 null이면 sell-error에 실패 문구를 보여주고 이동하지 않음.
+- 등록 form `submit` 콜백 — `[async]` `[await createApp]`  + const res = await createApp(fields) 형태로 수정해서 작성하고 res.ok가 false인 경우 res.message를 sell-error에 표시하고 페이지를 이동하지 않는다.
 - 나머지 모두 유지
 
 ---
@@ -195,7 +196,7 @@
     - `map` 안에서 `getApp(p.appId)` 대신 `p.app` 사용.(p.app이 null인 경우는 건너뛴다. --- if (!app) return ""; 유지)
   - 주소 복사 버튼: `data-copy="${esc(app.id)}"` → `data-copy="${esc(app.url)}"`
     - 아래 목록 `click` 콜백에서 `getApp`을 다시 부르지 않아도 된다.
-    - `esc`를 빼면 안 된다. `isSafeUrl`은 앞부분만 확인하므로, url에 `"`가 있으면 속성이 깨진다.
+    - `esc`를 빼면 안 된다. `isHTTPUrl`은 앞부분만 확인하므로, url에 `"`가 있으면 속성이 깨진다.
 
 - **sellingHTML()** — 수정 `[async]` `[await fetchApps]`
   - `fetchApps()` 사용
@@ -291,7 +292,7 @@
   - 상세 화면의 미리 써보기(iframe)도 url이 필요하므로 이미 같은 한계가 있다.
   - 제대로 막으려면 서버 프록시나 임시 토큰이 필요하다. MVP에서는 다루지 않는다.
 - **판매 수익 = 판매 수 × 현재 가격**: 가격이 바뀌지 않는다는 전제
-- **같은 값이 프론트와 서버 두 곳에 있음**: `STARTING_POINTS`, `CATEGORIES`, `isSafeUrl`
+- **같은 값이 프론트와 서버 두 곳에 있음**: `STARTING_POINTS`, `CATEGORIES`, `isHTTPUrl`
 - **쿠키 인증은 교차 출처 설정이 필요**
   - 프론트(github.io)와 서버(Render)의 주소가 다르다.
   - 서버에 CORS와 쿠키 설정(`SameSite=None; Secure`)이 필요하다. (4단계, 6단계에서 다룸)
