@@ -10,6 +10,8 @@ const crypto = require("crypto");
 const cookieParser = require("cookie-parser");
 //응답 헤더에 ALLOW-ORIGIN 설정을 위해 cors import
 const cors = require("cors");
+//DB에 연결하기 위해 pool import
+const pool = require("./pool");
 //환경변수(origin이 쉼표와 공백을 사이에 두고 나열된 문자열)에 담긴 origin을 배열에 담기(환경변수가 없거나 빈 문자열인 경우 http://localhost:5500만 배열에 담기)
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "http://localhost:5500").split(",").map((origin) => origin.trim()).filter((s) => s !== "");
 
@@ -63,7 +65,7 @@ app.get("/api/apps/:id", (req, res) => {
 });
 
 //API.md 3번
-app.post("/api/auth/signup", (req, res) => {
+app.post("/api/auth/signup", async (req, res) => {
     const body = req.body ?? {}; //요청 본문이 비어있거나 헤드에 Content-Type 선언이 없으면 req.body가 undefined
     const { name, email, password } = body; //속성을 못 읽으면 undefined(null 이나 undefined의 속성을 읽는 경우 오류 발생), 구조분해 할당 시 속성이름:새변수이름 형태로 작성(새이름의 변수에 속성이름의 값 할당)
 
@@ -80,23 +82,24 @@ app.post("/api/auth/signup", (req, res) => {
     //문자열이 아니거나 3글자 이하인 문자열인 경우
     if(!isString(password) || password.length < 4) throw new ApiError(400, "VALIDATION_ERROR", "입력이 형식에 맞지 않아요.");
 
-    //가입여부 검사(형식검사 후 중복검사)
-    if(db.users.some((u) => u.email === cleanEmail)) throw new ApiError(409, "EMAIL_TAKEN", "이미 가입된 이메일이에요.");
+    //user id 생성 후 DB에 user INSERT
+    const userId = makeId("u");
+    try {
+        await pool.query("INSERT INTO users (id, name, email, password, points) VALUES ($1, $2, $3, $4, $5);", [userId, cleanName, cleanEmail, password, db.STARTING_POINTS]);
+    } catch(e) {
+        if(e.code === "23505" && e.constraint === "users_email_key") throw new ApiError(409, "EMAIL_TAKEN", "이미 가입된 이메일이에요.");
+        else throw e;
+    }
 
-    //유저 생성
-    const user = { id: makeId("u"), name: cleanName, email: cleanEmail, password: password, points: db.STARTING_POINTS };
-    //db에 유저 추가
-    db.users.push(user);
-
-    //세션 만들고 쿠키 헤더에 세팅
-    CreateSession(res, user.id);
+    //세션 만들어 DB에 INSERT 후 쿠키 헤더에 세팅(user INSERT가 성공했지만 session INSERT가 실패한 경우 응답이 500이 됨)
+    await CreateSession(res, userId);
 
     //응답 전송
     return res.status(201).end();
 });
 
 //API.md 4번
-app.post("/api/auth/login", (req, res) => {
+app.post("/api/auth/login", async (req, res) => {
     const body = req.body ?? {}; //요청 본문이 비어있거나 헤드에 Content-Type 선언이 없으면 req.body가 undefined
     const { email, password } = body; //속성을 못 읽으면 undefined(null 이나 undefined의 속성을 읽는 경우 오류 발생), 구조분해 할당 시 속성이름:새변수이름 형태로 작성(새이름의 변수에 속성이름의 값 할당)
 
@@ -109,21 +112,21 @@ app.post("/api/auth/login", (req, res) => {
     if(!isString(password) || password.length < 1) throw new ApiError(400, "VALIDATION_ERROR", "입력이 형식에 맞지 않아요.");
 
     //유저 찾기
-    const user = db.users.find((user) => user.email === cleanEmail && user.password === password && user.password !== null);
+    const result = await pool.query("SELECT id FROM users WHERE email = $1 AND password = $2;", [cleanEmail, password]);
 
     //찾지 못한 경우
-    if(!user) throw new ApiError(401, "INVALID_CREDENTIALS", "이메일 또는 비밀번호가 맞지 않아요.");
+    if(result.rowCount === 0) throw new ApiError(401, "INVALID_CREDENTIALS", "이메일 또는 비밀번호가 맞지 않아요.");
 
     //세션 만들고 쿠키 헤더에 세팅
-    CreateSession(res, user.id);
+    await CreateSession(res, result.rows[0].id);
 
     //응답 전송
     return res.status(204).end();
 });
 
 //API.md 5번
-app.post("/api/auth/logout", (req, res) => {
-    db.sessions.delete(req.cookies.sid);
+app.post("/api/auth/logout", async (req, res) => {
+    if(req.cookies.sid) await pool.query("DELETE FROM sessions s WHERE s.id = $1;", [req.cookies.sid]);
     res.clearCookie("sid", { httpOnly: true, sameSite: "lax", path: "/" });
     return res.status(204).end();
 });
@@ -228,8 +231,15 @@ app.use((err, req, res, next) => {
     }
 });
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`http://localhost:${PORT}`));
+//DB 연결 확인
+pool.query("SELECT 1").then(() => {
+    const PORT = process.env.PORT || 3000;
+    app.listen(PORT, () => console.log(`http://localhost:${PORT}`));
+}).catch((err) => {
+    console.error("DB 연결 실패", err); //console.error는 개수 제한이 없으며 공백 하나로 구분하여 한줄로 출력한다.(문자열, 객체 등의 값마다 다르게 출력한다.)
+    process.exit(1);
+});
+
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -257,28 +267,30 @@ function requireLogin(req, res, next) {
 }
 
 //세션을 확인해서 사용자를 req.user에 넣어주는 미들웨어(세션이 없거나 만료된 경우 null)
-function loadUser(req, res, next) {
-    const session = db.sessions.get(req.cookies.sid);
+async function loadUser(req, res, next) {
+    const sid = req.cookies.sid;
 
     //세션이 없는 경우
-    if(!session) req.user = null;
-    //세션이 만료된 경우(세션이 만료되었는지에 대한 검사는 서버에서 책임져야함 --- 브라우저가 쿠키를 지우는 것은 서버가 담보하지 못함)
-    else if(session.expiresAt < Date.now()) {
-        db.sessions.delete(req.cookies.sid);
+    if(!sid) {
         req.user = null;
+        return next();
     }
-    else req.user = db.users.find((user) => user.id === session.userId) ?? null;
-
+    //세션이 있는 경우
+    const result = await pool.query("SELECT u.id, u.name, u.email, u.points FROM users u JOIN sessions s ON u.id = s.user_id WHERE s.id = $1 AND s.expires_at > now();", [sid]);
+    if(result.rowCount === 1) req.user = result.rows[0];
+    else req.user = null;
     //다음 layer로 이동
     return next();
 }
 
-//API.md 3, 4 공통함수 --- session을 만들고 Map에 넣은 뒤 쿠키를 헤더에 세팅하는 함수
-function CreateSession(res, userId) {
+//API.md 3, 4 공통함수 --- session을 만들고 DB에 INSERT한 뒤 쿠키를 헤더에 세팅하는 함수
+async function CreateSession(res, userId) {
     //session id 생성
     const sid = crypto.randomBytes(32).toString("base64url");
-    //Map에 넣기
-    db.sessions.set(sid, { userId: userId, expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000 });
+    //만료된 session DB에서 삭제
+    await pool.query("DELETE FROM sessions s WHERE s.expires_at <= now();");
+    //DB에 session INSERT
+    await pool.query("INSERT INTO sessions (id, user_id, expires_at) VALUES ($1, $2, now() + interval '7 days');",[sid, userId]);
     //쿠키 세팅
     return res.cookie("sid", sid, { httpOnly: true, sameSite: "lax", maxAge: 7 * 24 * 60 * 60 * 1000, path: "/" });
 }
