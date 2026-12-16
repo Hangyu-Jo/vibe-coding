@@ -40,28 +40,16 @@ app.use(cookieParser());
 app.use(loadUser);
 
 //API.md 8번
-app.get("/api/apps", (req, res) => {
-    return res.json({ "apps": db.apps.map((origApp) => {
-        const newApp = addAttribute(origApp);
-        delete newApp.tool;
-        delete newApp.description;
-        return newApp;
-    }) });
+app.get("/api/apps", async (req, res) => {
+    const result = await pool.query('SELECT id, name, tagline, category, price, url, screenshot, seller_id AS "sellerId", created_at AS "createdAt", (SELECT u.name FROM users u WHERE a.seller_id = u.id) AS "sellerName",(SELECT COUNT(*)::INT FROM purchases p WHERE p.app_id = a.id) AS "purchaseCount" FROM apps a ORDER BY a.created_at;');
+    return res.json({ "apps": result.rows });
 });
 
 //API.md 1번
-app.get("/api/apps/:id", (req, res) => {
-    const foundApp = db.apps.find((origApp) => origApp.id === req.params.id );
-    if(!foundApp) throw new ApiError(404, "APP_NOT_FOUND", "앱을 찾을 수 없어요.");
-    const newApp = addAttribute(foundApp);
-
-    //로그인된 사용자가 아닌 경우
-    if(!req.user) newApp.hasPurchased = false;
-
-    //로그인된 사용자인 경우
-    else newApp.hasPurchased = hasPurchased(req.user.id, newApp.id);
-
-    return res.json({ "app": newApp });
+app.get("/api/apps/:id", async (req, res) => {
+    const result = await pool.query('SELECT id, name, tagline, description, category, price, url, screenshot, tool, seller_id AS "sellerId", created_at AS "createdAt", (SELECT u.name FROM users u WHERE a.seller_id = u.id) AS "sellerName",(SELECT COUNT(*)::INT FROM purchases p WHERE p.app_id = a.id) AS "purchaseCount", EXISTS(SELECT * FROM purchases p WHERE p.buyer_id = $2 AND p.app_id = a.id) AS "hasPurchased" FROM apps a WHERE a.id = $1;', [req.params.id, req.user?.id ?? null]);
+    if(result.rowCount === 0) throw new ApiError(404, "APP_NOT_FOUND", "앱을 찾을 수 없어요.");
+    return res.json({ "app": result.rows[0] });
 });
 
 //API.md 3번
@@ -137,15 +125,13 @@ app.get("/api/me", requireLogin, (req, res) => {
 });
 
 //API.md 9번
-app.get("/api/me/purchases", requireLogin, (req, res) => {
-    const purchases = db.purchases.filter((purchase) => purchase.buyerId === req.user.id)
-                                  .map((myPurchase) => {
-                                    const appFound = db.apps.find((app) => app.id === myPurchase.appId);
-                                    //app을 찾지 못한 경우 응답에 null을 전송
-                                    const compactApp = appFound ? { "id": appFound.id, "name": appFound.name, "category": appFound.category, "url": appFound.url, "screenshot": appFound.screenshot } : null;
-                                    return { "app": compactApp, "price": myPurchase.price, "createdAt": myPurchase.createdAt };
-                                   });
-    return res.json({ "purchases" : purchases });
+app.get("/api/me/purchases", requireLogin, async (req, res) => {
+    const result = await pool.query('SELECT a.id, a.name, a.category, a.url, a.screenshot, p.price, p.created_at AS "createdAt" FROM purchases p LEFT JOIN apps a ON p.app_id = a.id WHERE p.buyer_id = $1 ORDER BY p.created_at;', [req.user.id]);
+    return res.json({ "purchases" : result.rows.map((row) => {
+        const { id, name, category, url, screenshot } = row;
+        const compactApp = id ? { id, name, category, url, screenshot } : null;
+        return { "app": compactApp, "price": row.price, "createdAt": row.createdAt };
+    }) });
 });
 
 //API.md 6번
@@ -183,7 +169,7 @@ app.post("/api/purchases", requireLogin, (req, res) => {
 });
 
 //API.md 7번
-app.post("/api/apps", requireLogin, (req, res) => {
+app.post("/api/apps", requireLogin, async (req, res) => {
     const body = req.body ?? {};
     //name 검사
     if(!isString(body.name) || body.name.trim().length < 1) throw new ApiError(400, "VALIDATION_ERROR", "앱 이름을 입력해 주세요.");
@@ -210,7 +196,7 @@ app.post("/api/apps", requireLogin, (req, res) => {
 
     const newAppId = makeId('a');
     //앱 추가
-    db.apps.push({ "id": newAppId, "name": cleanName, "tagline": cleanTagline, "description": cleanDescription, "category": body.category, "price": body.price, "url": cleanUrl, "screenshot": cleanScreenshot, "tool": cleanTool, "sellerId": req.user.id, "createdAt": new Date().toISOString() });
+    await pool.query("INSERT INTO apps (id, name, tagline, description, category, price, url, screenshot, tool, seller_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);", [newAppId, cleanName, cleanTagline, cleanDescription, body.category, body.price, cleanUrl, cleanScreenshot, cleanTool, req.user.id]);
 
     return res.status(201).json({ "app" : { "id": newAppId } });
 })
@@ -251,14 +237,6 @@ pool.query("SELECT 1").then(() => {
 
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-//API.md 1, 8 공통함수 --- 앱 객체를 매개변수로 받아 sellerName, purchaseCount필드가 추가된 새로운 앱 반환(앱 객체에 직접 속성을 추가하지 않는 것에 유의)
-function addAttribute(app) {
-    const newApp = {...app};
-    newApp.sellerName = db.users.find((user) => user.id === app.sellerId)?.name ?? "알 수 없음";
-    newApp.purchaseCount = db.purchases.filter((purchase) => purchase.appId === app.id).length;
-    return newApp;
-}
 
 //로그인이 필요한 api에 적용하는 미들웨어
 function requireLogin(req, res, next) {
