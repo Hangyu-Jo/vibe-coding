@@ -2,7 +2,7 @@
 const express = require("express");
 const app = express();
 
-//메모리에 배열로 저장한 db import
+//필요한 상수를 받아오기 위해 db import
 const db = require("./db");
 //session id 만들기에 필요한 module import
 const crypto = require("crypto");
@@ -135,35 +135,46 @@ app.get("/api/me/purchases", requireLogin, async (req, res) => {
 });
 
 //API.md 6번
-app.post("/api/purchases", requireLogin, (req, res) => {
+app.post("/api/purchases", requireLogin, async (req, res) => {
     const body = req.body ?? {};
     //appId를 제대로 전달받지 못했거나 빈 문자열인 경우
     if(!isString(body.appId) || body.appId.length < 1) throw new ApiError(400, "VALIDATION_ERROR", "입력이 형식에 맞지 않아요.");
+    //연결 빌리기
+    const client = await pool.connect();
 
-    const appFound = db.apps.find((app) => app.id === body.appId);
-
-    //앱을 찾을 수 없는 경우
-    if(!appFound) throw new ApiError(404, "APP_NOT_FOUND", "앱을 찾을 수 없어요.");
-
-    //내 앱인 경우
-    if(appFound.sellerId === req.user.id) throw new ApiError(400, "OWN_APP", "내가 등록한 앱은 구매할 수 없어요.");
-
-    //이미 구매한 경우
-    if(hasPurchased(req.user.id, appFound.id)) throw new ApiError(409, "ALREADY_PURCHASED", "이미 구매한 앱이에요.");
-
-    //포인트가 부족한 경우
-    if(appFound.price > req.user.points) throw new ApiError(400, "INSUFFICIENT_POINTS", `포인트가 ${formatPoints(appFound.price - req.user.points)} 부족해요.`);
-
-    //판매자를 찾지 못한 경우(이후 발생할 수 있는 상황)
-    const seller = db.users.find((user) => user.id === appFound.sellerId);
-    if(!seller) throw new Error(`판매자를 찾을 수 없음: appId=${appFound.id}, sellerId=${appFound.sellerId}`);
-    
-    //구매기록 추가
-    db.purchases.push({ "id": makeId('p'), "buyerId": req.user.id, "appId": appFound.id, "price": appFound.price, "createdAt": new Date().toISOString() });
-
-    //포인트 이동
-    req.user.points -= appFound.price;
-    seller.points += appFound.price;
+    try {
+        //트랜잭션
+        await client.query("BEGIN;");
+        const appFound = await client.query('SELECT a.price, a.seller_id AS "sellerId" FROM apps a WHERE a.id = $1;', [body.appId]);
+        //앱을 찾을 수 없는 경우
+        if(appFound.rowCount === 0) throw new ApiError(404, "APP_NOT_FOUND", "앱을 찾을 수 없어요.");
+        //내 앱인 경우
+        if(appFound.rows[0].sellerId === req.user.id) throw new ApiError(400, "OWN_APP", "내가 등록한 앱은 구매할 수 없어요.");
+        //구매자, 판매자 잠금
+        const lockUsers = await client.query('SELECT u.id, u.points FROM users u WHERE u.id IN ($1, $2) ORDER BY u.id FOR UPDATE;', [req.user.id, appFound.rows[0].sellerId]);
+        const buyer = lockUsers.rows.find((u) => u.id === req.user.id);
+        //이미 구매한 경우
+        const hasPurchased = await client.query("SELECT 1 FROM purchases WHERE app_id = $1 AND buyer_id = $2;", [body.appId, req.user.id]);
+        if(hasPurchased.rowCount === 1) throw new ApiError(409, "ALREADY_PURCHASED", "이미 구매한 앱이에요.");
+        //포인트가 부족한 경우
+        if(appFound.rows[0].price > buyer.points) throw new ApiError(400, "INSUFFICIENT_POINTS", `포인트가 ${formatPoints(appFound.rows[0].price - buyer.points)} 부족해요.`);
+        //구매 기록 삽입
+        await client.query("INSERT INTO purchases (id, buyer_id, app_id, price) VALUES ($1, $2, $3, $4);", [makeId("p"), req.user.id, body.appId, appFound.rows[0].price]);
+        //구매자 포인트 차감
+        const r1 = await client.query("UPDATE users SET points = points - $2 WHERE id = $1 AND points >= $2;", [req.user.id, appFound.rows[0].price]);
+        if(r1.rowCount !== 1) throw new Error(`구매자 포인트 차감 실패(잠금 후 검사와 불일치): buyerId=${req.user.id}, appId=${body.appId}, price=${appFound.rows[0].price}, rowCount=${r1.rowCount}`);
+        //판매자 포인트 가산
+        const r2 = await client.query("UPDATE users SET points = points + $2 WHERE id = $1;", [appFound.rows[0].sellerId, appFound.rows[0].price]);
+        if(r2.rowCount !== 1) throw new Error(`판매자 포인트 가산 실패(판매자 행 없음 또는 조건 불일치): sellerId=${appFound.rows[0].sellerId}, appId=${body.appId}, price=${appFound.rows[0].price}, rowCount=${r2.rowCount}`);
+        await client.query("COMMIT;");
+    } catch(e) {
+        await client.query("ROLLBACK;");
+        if(e.code === "23505" && e.constraint === "purchases_buyer_id_app_id_key") throw new ApiError(409, "ALREADY_PURCHASED", "이미 구매한 앱이에요.");
+        throw e;
+    } finally {
+        //연결 반납
+        client.release();
+    }
 
     return res.status(201).end();
 });
@@ -291,11 +302,6 @@ function makeId(prefix) {
 //포인트 표시 도우미 함수
 function formatPoints(n) {
   return n.toLocaleString("ko-KR") + "P";
-}
-
-//API.md 1 ,6 공통함수 --- 구매여부에 따라 true혹은 false를 반환
-function hasPurchased(userId, appId) {
-    return db.purchases.some((purchase) => purchase.appId === appId && purchase.buyerId === userId);
 }
 
 //http 또는 https로 시작하는 url이 맞는지 검사
