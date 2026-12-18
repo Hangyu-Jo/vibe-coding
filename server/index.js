@@ -2,7 +2,7 @@
 const express = require("express");
 const app = express();
 
-//메모리에 배열로 저장한 db import
+//필요한 상수를 받아오기 위해 db import
 const db = require("./db");
 //session id 만들기에 필요한 module import
 const crypto = require("crypto");
@@ -10,6 +10,8 @@ const crypto = require("crypto");
 const cookieParser = require("cookie-parser");
 //응답 헤더에 ALLOW-ORIGIN 설정을 위해 cors import
 const cors = require("cors");
+//DB에 연결하기 위해 pool import
+const pool = require("./pool");
 //환경변수(origin이 쉼표와 공백을 사이에 두고 나열된 문자열)에 담긴 origin을 배열에 담기(환경변수가 없거나 빈 문자열인 경우 http://localhost:5500만 배열에 담기)
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "http://localhost:5500").split(",").map((origin) => origin.trim()).filter((s) => s !== "");
 
@@ -38,32 +40,20 @@ app.use(cookieParser());
 app.use(loadUser);
 
 //API.md 8번
-app.get("/api/apps", (req, res) => {
-    return res.json({ "apps": db.apps.map((origApp) => {
-        const newApp = addAttribute(origApp);
-        delete newApp.tool;
-        delete newApp.description;
-        return newApp;
-    }) });
+app.get("/api/apps", async (req, res) => {
+    const result = await pool.query('SELECT id, name, tagline, category, price, url, screenshot, seller_id AS "sellerId", created_at AS "createdAt", (SELECT u.name FROM users u WHERE a.seller_id = u.id) AS "sellerName",(SELECT COUNT(*)::INT FROM purchases p WHERE p.app_id = a.id) AS "purchaseCount" FROM apps a ORDER BY a.created_at;');
+    return res.json({ "apps": result.rows });
 });
 
 //API.md 1번
-app.get("/api/apps/:id", (req, res) => {
-    const foundApp = db.apps.find((origApp) => origApp.id === req.params.id );
-    if(!foundApp) throw new ApiError(404, "APP_NOT_FOUND", "앱을 찾을 수 없어요.");
-    const newApp = addAttribute(foundApp);
-
-    //로그인된 사용자가 아닌 경우
-    if(!req.user) newApp.hasPurchased = false;
-
-    //로그인된 사용자인 경우
-    else newApp.hasPurchased = hasPurchased(req.user.id, newApp.id);
-
-    return res.json({ "app": newApp });
+app.get("/api/apps/:id", async (req, res) => {
+    const result = await pool.query('SELECT id, name, tagline, description, category, price, url, screenshot, tool, seller_id AS "sellerId", created_at AS "createdAt", (SELECT u.name FROM users u WHERE a.seller_id = u.id) AS "sellerName",(SELECT COUNT(*)::INT FROM purchases p WHERE p.app_id = a.id) AS "purchaseCount", EXISTS(SELECT * FROM purchases p WHERE p.buyer_id = $2 AND p.app_id = a.id) AS "hasPurchased" FROM apps a WHERE a.id = $1;', [req.params.id, req.user?.id ?? null]);
+    if(result.rowCount === 0) throw new ApiError(404, "APP_NOT_FOUND", "앱을 찾을 수 없어요.");
+    return res.json({ "app": result.rows[0] });
 });
 
 //API.md 3번
-app.post("/api/auth/signup", (req, res) => {
+app.post("/api/auth/signup", async (req, res) => {
     const body = req.body ?? {}; //요청 본문이 비어있거나 헤드에 Content-Type 선언이 없으면 req.body가 undefined
     const { name, email, password } = body; //속성을 못 읽으면 undefined(null 이나 undefined의 속성을 읽는 경우 오류 발생), 구조분해 할당 시 속성이름:새변수이름 형태로 작성(새이름의 변수에 속성이름의 값 할당)
 
@@ -80,23 +70,24 @@ app.post("/api/auth/signup", (req, res) => {
     //문자열이 아니거나 3글자 이하인 문자열인 경우
     if(!isString(password) || password.length < 4) throw new ApiError(400, "VALIDATION_ERROR", "입력이 형식에 맞지 않아요.");
 
-    //가입여부 검사(형식검사 후 중복검사)
-    if(db.users.some((u) => u.email === cleanEmail)) throw new ApiError(409, "EMAIL_TAKEN", "이미 가입된 이메일이에요.");
+    //user id 생성 후 DB에 user INSERT
+    const userId = makeId("u");
+    try {
+        await pool.query("INSERT INTO users (id, name, email, password, points) VALUES ($1, $2, $3, $4, $5);", [userId, cleanName, cleanEmail, password, db.STARTING_POINTS]);
+    } catch(e) {
+        if(e.code === "23505" && e.constraint === "users_email_key") throw new ApiError(409, "EMAIL_TAKEN", "이미 가입된 이메일이에요.");
+        else throw e;
+    }
 
-    //유저 생성
-    const user = { id: makeId("u"), name: cleanName, email: cleanEmail, password: password, points: db.STARTING_POINTS };
-    //db에 유저 추가
-    db.users.push(user);
-
-    //세션 만들고 쿠키 헤더에 세팅
-    CreateSession(res, user.id);
+    //세션 만들어 DB에 INSERT 후 쿠키 헤더에 세팅(user INSERT가 성공했지만 session INSERT가 실패한 경우 응답이 500이 됨)
+    await CreateSession(res, userId);
 
     //응답 전송
     return res.status(201).end();
 });
 
 //API.md 4번
-app.post("/api/auth/login", (req, res) => {
+app.post("/api/auth/login", async (req, res) => {
     const body = req.body ?? {}; //요청 본문이 비어있거나 헤드에 Content-Type 선언이 없으면 req.body가 undefined
     const { email, password } = body; //속성을 못 읽으면 undefined(null 이나 undefined의 속성을 읽는 경우 오류 발생), 구조분해 할당 시 속성이름:새변수이름 형태로 작성(새이름의 변수에 속성이름의 값 할당)
 
@@ -109,21 +100,21 @@ app.post("/api/auth/login", (req, res) => {
     if(!isString(password) || password.length < 1) throw new ApiError(400, "VALIDATION_ERROR", "입력이 형식에 맞지 않아요.");
 
     //유저 찾기
-    const user = db.users.find((user) => user.email === cleanEmail && user.password === password && user.password !== null);
+    const result = await pool.query("SELECT id FROM users WHERE email = $1 AND password = $2;", [cleanEmail, password]);
 
     //찾지 못한 경우
-    if(!user) throw new ApiError(401, "INVALID_CREDENTIALS", "이메일 또는 비밀번호가 맞지 않아요.");
+    if(result.rowCount === 0) throw new ApiError(401, "INVALID_CREDENTIALS", "이메일 또는 비밀번호가 맞지 않아요.");
 
     //세션 만들고 쿠키 헤더에 세팅
-    CreateSession(res, user.id);
+    await CreateSession(res, result.rows[0].id);
 
     //응답 전송
     return res.status(204).end();
 });
 
 //API.md 5번
-app.post("/api/auth/logout", (req, res) => {
-    db.sessions.delete(req.cookies.sid);
+app.post("/api/auth/logout", async (req, res) => {
+    if(req.cookies.sid) await pool.query("DELETE FROM sessions s WHERE s.id = $1;", [req.cookies.sid]);
     res.clearCookie("sid", { httpOnly: true, sameSite: "lax", path: "/" });
     return res.status(204).end();
 });
@@ -134,53 +125,62 @@ app.get("/api/me", requireLogin, (req, res) => {
 });
 
 //API.md 9번
-app.get("/api/me/purchases", requireLogin, (req, res) => {
-    const purchases = db.purchases.filter((purchase) => purchase.buyerId === req.user.id)
-                                  .map((myPurchase) => {
-                                    const appFound = db.apps.find((app) => app.id === myPurchase.appId);
-                                    //app을 찾지 못한 경우 응답에 null을 전송
-                                    const compactApp = appFound ? { "id": appFound.id, "name": appFound.name, "category": appFound.category, "url": appFound.url, "screenshot": appFound.screenshot } : null;
-                                    return { "app": compactApp, "price": myPurchase.price, "createdAt": myPurchase.createdAt };
-                                   });
-    return res.json({ "purchases" : purchases });
+app.get("/api/me/purchases", requireLogin, async (req, res) => {
+    const result = await pool.query('SELECT a.id, a.name, a.category, a.url, a.screenshot, p.price, p.created_at AS "createdAt" FROM purchases p LEFT JOIN apps a ON p.app_id = a.id WHERE p.buyer_id = $1 ORDER BY p.created_at;', [req.user.id]);
+    return res.json({ "purchases" : result.rows.map((row) => {
+        const { id, name, category, url, screenshot } = row;
+        const compactApp = id ? { id, name, category, url, screenshot } : null;
+        return { "app": compactApp, "price": row.price, "createdAt": row.createdAt };
+    }) });
 });
 
 //API.md 6번
-app.post("/api/purchases", requireLogin, (req, res) => {
+app.post("/api/purchases", requireLogin, async (req, res) => {
     const body = req.body ?? {};
     //appId를 제대로 전달받지 못했거나 빈 문자열인 경우
     if(!isString(body.appId) || body.appId.length < 1) throw new ApiError(400, "VALIDATION_ERROR", "입력이 형식에 맞지 않아요.");
+    //연결 빌리기
+    const client = await pool.connect();
 
-    const appFound = db.apps.find((app) => app.id === body.appId);
-
-    //앱을 찾을 수 없는 경우
-    if(!appFound) throw new ApiError(404, "APP_NOT_FOUND", "앱을 찾을 수 없어요.");
-
-    //내 앱인 경우
-    if(appFound.sellerId === req.user.id) throw new ApiError(400, "OWN_APP", "내가 등록한 앱은 구매할 수 없어요.");
-
-    //이미 구매한 경우
-    if(hasPurchased(req.user.id, appFound.id)) throw new ApiError(409, "ALREADY_PURCHASED", "이미 구매한 앱이에요.");
-
-    //포인트가 부족한 경우
-    if(appFound.price > req.user.points) throw new ApiError(400, "INSUFFICIENT_POINTS", `포인트가 ${formatPoints(appFound.price - req.user.points)} 부족해요.`);
-
-    //판매자를 찾지 못한 경우(이후 발생할 수 있는 상황)
-    const seller = db.users.find((user) => user.id === appFound.sellerId);
-    if(!seller) throw new Error(`판매자를 찾을 수 없음: appId=${appFound.id}, sellerId=${appFound.sellerId}`);
-    
-    //구매기록 추가
-    db.purchases.push({ "id": makeId('p'), "buyerId": req.user.id, "appId": appFound.id, "price": appFound.price, "createdAt": new Date().toISOString() });
-
-    //포인트 이동
-    req.user.points -= appFound.price;
-    seller.points += appFound.price;
+    try {
+        //트랜잭션
+        await client.query("BEGIN;");
+        const appFound = await client.query('SELECT a.price, a.seller_id AS "sellerId" FROM apps a WHERE a.id = $1;', [body.appId]);
+        //앱을 찾을 수 없는 경우
+        if(appFound.rowCount === 0) throw new ApiError(404, "APP_NOT_FOUND", "앱을 찾을 수 없어요.");
+        //내 앱인 경우
+        if(appFound.rows[0].sellerId === req.user.id) throw new ApiError(400, "OWN_APP", "내가 등록한 앱은 구매할 수 없어요.");
+        //구매자, 판매자 잠금
+        const lockUsers = await client.query('SELECT u.id, u.points FROM users u WHERE u.id IN ($1, $2) ORDER BY u.id FOR UPDATE;', [req.user.id, appFound.rows[0].sellerId]);
+        const buyer = lockUsers.rows.find((u) => u.id === req.user.id);
+        //이미 구매한 경우
+        const hasPurchased = await client.query("SELECT 1 FROM purchases WHERE app_id = $1 AND buyer_id = $2;", [body.appId, req.user.id]);
+        if(hasPurchased.rowCount === 1) throw new ApiError(409, "ALREADY_PURCHASED", "이미 구매한 앱이에요.");
+        //포인트가 부족한 경우
+        if(appFound.rows[0].price > buyer.points) throw new ApiError(400, "INSUFFICIENT_POINTS", `포인트가 ${formatPoints(appFound.rows[0].price - buyer.points)} 부족해요.`);
+        //구매 기록 삽입
+        await client.query("INSERT INTO purchases (id, buyer_id, app_id, price) VALUES ($1, $2, $3, $4);", [makeId("p"), req.user.id, body.appId, appFound.rows[0].price]);
+        //구매자 포인트 차감
+        const r1 = await client.query("UPDATE users SET points = points - $2 WHERE id = $1 AND points >= $2;", [req.user.id, appFound.rows[0].price]);
+        if(r1.rowCount !== 1) throw new Error(`구매자 포인트 차감 실패(잠금 후 검사와 불일치): buyerId=${req.user.id}, appId=${body.appId}, price=${appFound.rows[0].price}, rowCount=${r1.rowCount}`);
+        //판매자 포인트 가산
+        const r2 = await client.query("UPDATE users SET points = points + $2 WHERE id = $1;", [appFound.rows[0].sellerId, appFound.rows[0].price]);
+        if(r2.rowCount !== 1) throw new Error(`판매자 포인트 가산 실패(판매자 행 없음 또는 조건 불일치): sellerId=${appFound.rows[0].sellerId}, appId=${body.appId}, price=${appFound.rows[0].price}, rowCount=${r2.rowCount}`);
+        await client.query("COMMIT;");
+    } catch(e) {
+        await client.query("ROLLBACK;");
+        if(e.code === "23505" && e.constraint === "purchases_buyer_id_app_id_key") throw new ApiError(409, "ALREADY_PURCHASED", "이미 구매한 앱이에요.");
+        throw e;
+    } finally {
+        //연결 반납
+        client.release();
+    }
 
     return res.status(201).end();
 });
 
 //API.md 7번
-app.post("/api/apps", requireLogin, (req, res) => {
+app.post("/api/apps", requireLogin, async (req, res) => {
     const body = req.body ?? {};
     //name 검사
     if(!isString(body.name) || body.name.trim().length < 1) throw new ApiError(400, "VALIDATION_ERROR", "앱 이름을 입력해 주세요.");
@@ -207,7 +207,7 @@ app.post("/api/apps", requireLogin, (req, res) => {
 
     const newAppId = makeId('a');
     //앱 추가
-    db.apps.push({ "id": newAppId, "name": cleanName, "tagline": cleanTagline, "description": cleanDescription, "category": body.category, "price": body.price, "url": cleanUrl, "screenshot": cleanScreenshot, "tool": cleanTool, "sellerId": req.user.id, "createdAt": new Date().toISOString() });
+    await pool.query("INSERT INTO apps (id, name, tagline, description, category, price, url, screenshot, tool, seller_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);", [newAppId, cleanName, cleanTagline, cleanDescription, body.category, body.price, cleanUrl, cleanScreenshot, cleanTool, req.user.id]);
 
     return res.status(201).json({ "app" : { "id": newAppId } });
 })
@@ -228,27 +228,26 @@ app.use((err, req, res, next) => {
     }
 });
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`http://localhost:${PORT}`));
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-
-
-
-
-
+//DB 연결 확인
+pool.query("SELECT 1").then(() => {
+    const PORT = process.env.PORT || 3000;
+    app.listen(PORT, () => console.log(`http://localhost:${PORT}`));
+}).catch((err) => {
+    console.error("DB 연결 실패", err); //console.error는 개수 제한이 없으며 공백 하나로 구분하여 한줄로 출력한다.(문자열, 객체 등의 값마다 다르게 출력한다.)
+    process.exit(1);
+});
 
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-//API.md 1, 8 공통함수 --- 앱 객체를 매개변수로 받아 sellerName, purchaseCount필드가 추가된 새로운 앱 반환(앱 객체에 직접 속성을 추가하지 않는 것에 유의)
-function addAttribute(app) {
-    const newApp = {...app};
-    newApp.sellerName = db.users.find((user) => user.id === app.sellerId)?.name ?? "알 수 없음";
-    newApp.purchaseCount = db.purchases.filter((purchase) => purchase.appId === app.id).length;
-    return newApp;
-}
+
+
+
+
+
+
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 //로그인이 필요한 api에 적용하는 미들웨어
 function requireLogin(req, res, next) {
@@ -257,28 +256,30 @@ function requireLogin(req, res, next) {
 }
 
 //세션을 확인해서 사용자를 req.user에 넣어주는 미들웨어(세션이 없거나 만료된 경우 null)
-function loadUser(req, res, next) {
-    const session = db.sessions.get(req.cookies.sid);
+async function loadUser(req, res, next) {
+    const sid = req.cookies.sid;
 
     //세션이 없는 경우
-    if(!session) req.user = null;
-    //세션이 만료된 경우(세션이 만료되었는지에 대한 검사는 서버에서 책임져야함 --- 브라우저가 쿠키를 지우는 것은 서버가 담보하지 못함)
-    else if(session.expiresAt < Date.now()) {
-        db.sessions.delete(req.cookies.sid);
+    if(!sid) {
         req.user = null;
+        return next();
     }
-    else req.user = db.users.find((user) => user.id === session.userId) ?? null;
-
+    //세션이 있는 경우
+    const result = await pool.query("SELECT u.id, u.name, u.email, u.points FROM users u JOIN sessions s ON u.id = s.user_id WHERE s.id = $1 AND s.expires_at > now();", [sid]);
+    if(result.rowCount === 1) req.user = result.rows[0];
+    else req.user = null;
     //다음 layer로 이동
     return next();
 }
 
-//API.md 3, 4 공통함수 --- session을 만들고 Map에 넣은 뒤 쿠키를 헤더에 세팅하는 함수
-function CreateSession(res, userId) {
+//API.md 3, 4 공통함수 --- session을 만들고 DB에 INSERT한 뒤 쿠키를 헤더에 세팅하는 함수
+async function CreateSession(res, userId) {
     //session id 생성
     const sid = crypto.randomBytes(32).toString("base64url");
-    //Map에 넣기
-    db.sessions.set(sid, { userId: userId, expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000 });
+    //만료된 session DB에서 삭제
+    await pool.query("DELETE FROM sessions s WHERE s.expires_at <= now();");
+    //DB에 session INSERT
+    await pool.query("INSERT INTO sessions (id, user_id, expires_at) VALUES ($1, $2, now() + interval '7 days');",[sid, userId]);
     //쿠키 세팅
     return res.cookie("sid", sid, { httpOnly: true, sameSite: "lax", maxAge: 7 * 24 * 60 * 60 * 1000, path: "/" });
 }
@@ -301,11 +302,6 @@ function makeId(prefix) {
 //포인트 표시 도우미 함수
 function formatPoints(n) {
   return n.toLocaleString("ko-KR") + "P";
-}
-
-//API.md 1 ,6 공통함수 --- 구매여부에 따라 true혹은 false를 반환
-function hasPurchased(userId, appId) {
-    return db.purchases.some((purchase) => purchase.appId === appId && purchase.buyerId === userId);
 }
 
 //http 또는 https로 시작하는 url이 맞는지 검사
